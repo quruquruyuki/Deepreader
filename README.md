@@ -1,0 +1,11 @@
+# Deepbook
+
+自炊した本（PDF）を、iPadで読み切るためのリーダー。
+
+- 画面：GitHub Pages（`index.html`、`js/`、`css/`）
+- サーバー：Supabase Edge Function `deepbook`（quruquruyuki's Project）。本の検索・追加・Pointsへの追記・表紙は、Booklip の関数 `book-clip` を呼ぶ。`book-clip` の action を変えるときは Deepbook も確かめる
+- 保存：PDFは端末の中だけ（IndexedDB）。読んだ所・線・記録は `dp_items`（1件1行のJSON、新しいほうが勝つ）
+- シークレット：ALLOWED_EMAIL / ANTHROPIC_API_KEY / NOTION_API_KEY
+- モデル：`app_settings`（app = deepbook）の `guide_model`（目次）/ `read_model`（線の文字）/ `note_model`（ノート）
+- 全アプリ共通の動き `/motion/` を読み込む（読む画面は `data-m-off`）
+- ファイルを足したら `sw.js` の FILES と V（版）も直す

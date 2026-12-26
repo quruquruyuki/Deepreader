@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Deepbook">
+<meta name="theme-color" content="#ffffff">
+<title>Deepbook</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+<link rel="stylesheet" href="/motion/motion.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<section id="login" hidden>
+  <form id="loginForm">
+    <h1>Deepbook</h1>
+    <p class="sub">ほかのアプリと同じアカウントでログインしてください。</p>
+    <label>メール<input id="lEmail" type="email" autocomplete="username" required></label>
+    <label>パスワード<input id="lPass" type="password" autocomplete="current-password" required></label>
+    <button class="primary" id="lBtn">ログイン</button>
+    <p class="err" id="lMsg"></p>
+  </form>
+</section>
+
+<section id="shelf" hidden>
+  <header><h1>Deepbook</h1><button id="addBtn">本を追加</button><button class="ghost" id="setBtn">設定</button></header>
+  <main>
+    <div id="imp" class="imp" hidden></div>
+    <div id="hero"></div>
+    <div id="week"></div>
+    <div id="lists"></div>
+  </main>
+  <input type="file" id="file" accept="application/pdf,.pdf" multiple hidden>
+</section>
+
+<section id="reader" data-m-off hidden>
+  <div id="stage"></div>
+  <div id="block"><i></i></div>
+  <div id="top" class="chrome">
+    <button id="rBack">本棚</button>
+    <div class="ttl"><b id="rTitle"></b><span id="rQ"></span></div>
+    <button id="rGuide">案内</button><button id="rMarks">線</button><button id="rSet">表示</button>
+  </div>
+  <div id="bottom" class="chrome">
+    <div class="row"><span id="rPos"></span><span id="rEta"></span></div>
+    <input type="range" id="rRange" min="0" step="1" aria-label="ページ">
+    <div class="row"><button id="rRet" hidden></button><button id="rThumb">ページ一覧</button><button id="rPen" aria-pressed="false">指で線を引く</button><button id="rDone">読み終えた</button></div>
+  </div>
+  <div id="load">開いています…</div>
+</section>
+
+<dialog id="dlg"><div class="dhead"><b id="dTitle"></b><button class="ghost" id="dClose">閉じる</button></div><div class="dbody" id="dBody"></div></dialog>
+
+<script src="/motion/motion.js"></script>
+<script src="vendor/supabase.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
