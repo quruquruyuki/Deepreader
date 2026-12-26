@@ -1,4 +1,4 @@
-// Deepbook 用 Supabase Edge Function
+// Deepreader 用 Supabase Edge Function
 // action: sync（本・線・記録の同期） / guide（目次を読んで、問いと先に読む章） / readMark（線を引いた所を文字に）
 //         note（読書ノートの下書き） / saveNote（Book Listの本のページに読書ノートを書く）
 // 本の検索・追加・Pointsへの追記は、Booklip の関数 book-clip をアプリから直接呼ぶ
@@ -132,7 +132,7 @@ async function saveNote(b: any) {
   if ((n.actions ?? []).length) kids.push(blk("heading_3", "試すこと"), ...n.actions.filter(Boolean).map((a: string) => ({ object: "block", type: "to_do", to_do: { rich_text: rt(a), checked: false } })));
   if (b.stats) kids.push({ object: "block", type: "paragraph", paragraph: { rich_text: [{ type: "text", text: { content: String(b.stats).slice(0, 300) }, annotations: { color: "gray" } }] } });
   if (!kids.length) throw new Error("保存する内容がありません");
-  const r = await notion(`blocks/${id}/children`, "PATCH", { children: [{ object: "block", type: "divider", divider: {} }, blk("heading_1", "読書ノート（Deepbook）"), ...kids.slice(0, 90)] });
+  const r = await notion(`blocks/${id}/children`, "PATCH", { children: [{ object: "block", type: "divider", divider: {} }, blk("heading_1", "読書ノート（Deepreader）"), ...kids.slice(0, 90)] });
   for (const old of (b.oldBlocks ?? []).slice(0, 100)) { try { await notion(`blocks/${old}`, "DELETE"); } catch (e) { console.error("old", e); } }
   return { ok: true, blocks: (r.results ?? []).map((x: any) => x.id) };
 }
