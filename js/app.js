@@ -380,11 +380,11 @@ const M = menu({ idle: () => Date.now() - lastAct, from: b => { const s = span(b
 const mb = n => n >= 1e9 ? (n / 1e9).toFixed(2) + 'GB' : n >= 1e5 ? (n / 1e6).toFixed(1) + 'MB' : n ? Math.max(1, Math.round(n / 1e3)) + 'KB' : '0';
 // 消してよいもの（また作れるもの）だけを選んで消す。本・線・記録には触れない
 async function cacheDlg() {
-  dlg('キャッシュを消す', '<p class="sub">大きさを調べています…</p>'); const mine = $('dBody').firstChild, [x, tool] = await Promise.all([S.textSize(), O.toolSize()]); if (!mine.isConnected) return;
+  dlg('キャッシュを消す', '<p class="sub">大きさを調べています…</p>'); const mine = $('dBody').firstChild, x = await S.textSize(); if (!mine.isConnected) return;
   const row = (k, l, n, note, on) => `<label class="sw"><span>${l}　${mb(n)}<small>${note}</small></span><input type="checkbox" data-c="${k}" ${on && n ? 'checked' : ''} ${n ? '' : 'disabled'}></label>`;
-  dlg('キャッシュを消す', `${row('text', '読み取った文字', x.bytes, x.pages ? `${x.books}冊・${x.pages}ページ分。消すと、検索やコピーの前にもう一度読み取ります${x.ai ? `。うち${x.ai}ページはAIで読んだ分で、AIで読み直すと料金がかかります` : ''}` : 'まだありません', true)}${row('tool', '読み取りの道具', tool, tool ? '全部の本で使う本体。消すと、次に読み取るときに受け取り直します（約55MB・無料）' : 'まだ受け取っていません', false)}<label class="sw"><span>自動の読み取りも切る<small>切らないと、次に本を開いたときにまた読み取りが始まります</small></span><input type="checkbox" data-c="off" ${rs().auto ? 'checked' : 'disabled'}></label><p class="sub">本のPDF、線、しおり、フォルダ、読書の記録は消えません。</p><div class="acts"><button class="danger" id="czY" ${x.bytes || tool ? '' : 'disabled'}>選んだものを消す</button><button id="czN">やめる</button></div>`);
+  dlg('キャッシュを消す', `${row('text', '読み取った文字', x.bytes, x.pages ? `${x.books}冊・${x.pages}ページ分。消すと、検索やコピーの前にもう一度読み取ります${x.ai ? `。うち${x.ai}ページはAIで読んだ分で、AIで読み直すと料金がかかります` : ''}` : 'まだありません', true)}<label class="sw"><span>自動の読み取りも切る<small>切らないと、次に本を開いたときにまた読み取りが始まります</small></span><input type="checkbox" data-c="off" ${rs().auto ? 'checked' : 'disabled'}></label><p class="sub">OCRの本体、本のPDF、線、しおり、フォルダ、読書の記録は消えません。</p><div class="acts"><button class="danger" id="czY" ${x.bytes ? '' : 'disabled'}>選んだものを消す</button><button id="czN">やめる</button></div>`);
   const on = k => !!$('dBody').querySelector(`[data-c=${k}]`)?.checked; $('czN').onclick = settings;
-  $('czY').onclick = async () => { const a = on('text'), b = on('tool'), c = on('off'); if (!a && !b) return toast('消すものを選んでください', 1); $('czY').disabled = true; try { O.halt(); if (a) await S.dropAllTexts(); if (b) await O.drop(); if (c) cfg.set('rs', { ...cfg.get('rs', {}), auto: false }); toast(`${mb((a ? x.bytes : 0) + (b ? tool : 0))}を消しました`); settings(); } catch (e) { toast('消せませんでした：' + e.message, 1); $('czY').disabled = false; } };
+  $('czY').onclick = async () => { const c = on('off'); if (!on('text')) return toast('消すものを選んでください', 1); $('czY').disabled = true; try { O.halt(); await S.dropAllTexts(); if (c) cfg.set('rs', { ...cfg.get('rs', {}), auto: false }); toast(`${mb(x.bytes)}を消しました`); settings(); } catch (e) { toast('消せませんでした：' + e.message, 1); $('czY').disabled = false; } };
 }
 async function settings() {
   const q = await navigator.storage?.estimate?.().catch(() => null), y = cfg.get('yen', {}), fs = await S.all('files'), used = fs.reduce((a, f) => a + f.size, 0), { data } = await sb.auth.getSession();
@@ -392,7 +392,7 @@ async function settings() {
     const t = e.target.dataset; if (t.min) { cfg.set('min', +t.min); settings(); renderShelf(); } if (t.res) { cfg.set('res', +t.res); settings(); }
     if (t.k === 'cache') cacheDlg(); if (t.k === 'nas') nasHelp(); if (t.k === 'sync') { await sync(); toast(S.dirtyRows().length ? 'まだ送れていない記録があります' : '同期しました', S.dirtyRows().length); } if (t.k === 'log') { await sync(); await sb.auth.signOut().catch(() => {}); cfg.set('in', 0); shut(); show('login'); }
   };
-  Promise.all([S.textSize(), O.toolSize()]).then(([x, t]) => { if ($('czT')) $('czT').innerHTML = `読み取った文字：${mb(x.bytes)}${x.pages ? `（${x.books}冊・${x.pages}ページ）` : ''}<br>読み取りの道具：${t ? mb(t) : 'まだ受け取っていません'}`; }).catch(() => {});
+  Promise.all([S.textSize(), O.toolSize()]).then(([x, t]) => { if ($('czT')) $('czT').innerHTML = `読み取った文字：${mb(x.bytes)}${x.pages ? `（${x.books}冊・${x.pages}ページ）` : ''}<br>OCRの本体：${t ? mb(t) + '（一度入れたらそのまま使います）' : 'まだ受け取っていません'}`; }).catch(() => {});
 }
 $('loginForm').onsubmit = async e => {
   e.preventDefault(); $('lBtn').disabled = true; $('lMsg').textContent = '';
