@@ -4,6 +4,7 @@ import * as S from './store.js';
 import { jpeg, draw, free, pageText, textLayer, textBoxes, openPdf } from './pdf.js';
 import * as O from './ocr.js';
 import * as Isbn from './isbn.js';
+import { chapters } from './chap.js';
 const $ = id => document.getElementById(id), cfg = S.cfg;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const wait = ms => new Promise(ok => setTimeout(ok, ms));
@@ -119,8 +120,15 @@ export function menu(C) {
   let outline = null, outOf = null;
   async function toc() {
     const b = book(), P = C.pdf(); if (outOf !== b.id) { outline = []; outOf = b.id; try { const walk = async (a, d) => { for (const x of a ?? []) { let p = null; try { const q = typeof x.dest === 'string' ? await P.getDestination(x.dest) : x.dest; if (q) p = typeof q[0] === 'number' ? q[0] : await P.getPageIndex(q[0]); } catch {} outline.push({ title: x.title, p, d }); if (d < 2) await walk(x.items, d + 1); } }; await walk(await P.getOutline(), 0); } catch {} }
-    if (outline.length) return outline; return (b.guide?.toc ?? []).map(t => ({ title: t.title, p: C.toPdf(b, t.page), d: 0 }));
+    if (outline.length) return outline; const g = b.guide?.toc ?? [], n = g.map(t => C.toPdf(b, t.page)), at = n.includes(null) ? await locate() : []; return g.map((t, i) => ({ title: t.title, p: n[i] ?? at[i] ?? null, d: 0 }));
   }
+  // ページ番号のない目次：読み取った文字から、章の始まりを探す。読み取りが進んだら探し直す
+  async function locate() {
+    const b = book(), g = b.guide, key = g.toc.map(t => t.title).join('|').length + ':' + g.toc.length, old = b.at?.key === key ? b.at : null; if (old && old.n >= b.pages) return old.p;
+    const map = (await words()).map; if (book()?.id !== b.id) return []; if (old && old.n >= map.size) return old.p; const p = chapters(g.toc.map(t => t.title), map, (g.tocPages ?? []).map(x => x - 1));
+    if (!old || p.some((x, i) => x !== old.p[i]) || map.size >= b.pages) { await S.save('book', b.id, { at: { key, n: map.size, p } }); if (book()?.id === b.id) C.setCur(S.book(b.id)); } return p;
+  }
+  const readN = async () => { const b = book(); return { n: Math.min(b.pages, (await words()).map.size), all: b.pages, tool: T?.own || await O.has() }; };
   const tabs = t => `<div class="seg tabs">${[['toc', '目次'], ['bm', 'しおり'], ['marks', '線とメモ']].map(([k, l]) => `<button data-tab="${k}" class="${k === t ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   const wire = () => $('dBody').querySelector('.tabs').addEventListener('click', e => { e.stopPropagation(); const t = e.target.dataset.tab; if (t) listDlg(t); });
   async function listDlg(t = 'toc') {
@@ -329,5 +337,5 @@ export function menu(C) {
   async function peek(i) {
     const P = C.pdf(), id = book().id, own = await pageText(P, i).catch(() => ''); if (own.length > 5) return { p: i, text: own, boxes: await textBoxes(P, i).catch(() => null) }; const t = (T?.id === id ? T.map.get(i) : null) ?? await S.get('blobs', `t:${id}:${i}`); return t == null ? null : { p: i, text: t, lines: await S.getLines(id, i) };
   }
-  return { peek, need, toc, auto, look, dyn, tools, apply, bar, bmBtn, info, unpop, endLive, act, goBook, near, onDouble: p => rs().dbl === 'zoom' ? rd.toggleZoom(p) : act(rs().dbl), onUp: () => act(rs().up), reset() { T = null; ocr.on = false; ocr = { on: false, err: '' }; outOf = null; endLive(); unpop(); } };
+  return { peek, need, toc, readN, auto, look, dyn, tools, apply, bar, bmBtn, info, unpop, endLive, act, goBook, near, onDouble: p => rs().dbl === 'zoom' ? rd.toggleZoom(p) : act(rs().dbl), onUp: () => act(rs().up), reset() { T = null; ocr.on = false; ocr = { on: false, err: '' }; outOf = null; endLive(); unpop(); } };
 }

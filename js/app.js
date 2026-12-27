@@ -285,13 +285,29 @@ async function nameOpen(id) {
 
 // ── 読む前の一枚（問いと、先に読む章） ──
 const guiding = new Set();
+// 目次のページを読む（安いAI）。目次が続いていれば、続きのページも読む
+async function readToc(id) {
+  const P = pdf, n = P.numPages, file = S.book(id).file, shot = async ix => { const o = []; for (const i of ix) { if (P !== pdf) throw new Error('本を閉じたので止めました'); o.push({ n: i + 1, img: (await jpeg(P, i, 850, .7)).split(',')[1] }); } return o; };
+  let to = Math.min(14, n); const mid = [.35, .6].map(f => Math.min(n - 1, Math.round(n * f))).filter(i => i >= to), r = (await api({ action: 'toc', fileName: file, total: n, pages: await shot([...new Set([...Array(to).keys(), ...mid])]) })).read; r.toc ??= []; r.tocPages ??= []; r.printed ??= [];
+  const key = t => String(t.title).normalize('NFKC').replace(/\s/g, '');
+  for (let k = 0; k < 4 && to < Math.min(n, n * .4 + 14); k++) {
+    if (r.toc.length || r.tocPages.length ? !(r.tocPages.some(p => p >= to && p <= to + 1) || (k === 0 && r.more)) : k > 0) break;
+    const a = to; to = Math.min(n, to + 10); const x = (await api({ action: 'toc', fileName: file, total: n, before: r.toc.map(t => t.title), pages: await shot(Array.from({ length: to - a }, (_, i) => a + i)) })).read, had = new Set(r.toc.map(key));
+    r.toc.push(...(x.toc ?? []).filter(t => !had.has(key(t)))); r.tocPages.push(...(x.tocPages ?? [])); r.printed.push(...(x.printed ?? [])); if (!r.gist || r.gist.length < 200) r.gist = [r.gist, x.gist].filter(Boolean).join('\n'); if (!(x.tocPages ?? []).length) break;
+  }
+  return r;
+}
 async function makeGuide(id) {
-  const P = pdf, n = P.numPages, ix = new Set([...Array(Math.min(14, n)).keys()]); for (const f of [.35, .6]) ix.add(Math.min(n - 1, Math.round(n * f)));
-  const pages = []; for (const i of [...ix].sort((a, b) => a - b)) { if (P !== pdf) throw new Error('本を閉じたので止めました'); pages.push({ n: i + 1, img: (await jpeg(P, i, 850, .7)).split(',')[1] }); }
-  const { guide } = await api({ action: 'guide', fileName: S.book(id).file, total: n, pages }), b = S.book(id);
-  guide.toc ??= []; guide.first = (guide.first ?? []).filter(f => guide.toc[f.index]); guide.questions ??= [];
+  const { gist, more, ...r } = await readToc(id), { guide: g } = await api({ action: 'ask', fileName: S.book(id).file, title: r.title, author: r.author, toc: r.toc.map(t => t.title), gist }), guide = { ...r, ...g }, b = S.book(id);
+  guide.first = (guide.first ?? []).filter(f => guide.toc[f.index]); guide.questions ??= [];
   await S.save('book', id, { guide, ...(guide.title && !b.titleSet ? { title: guide.title, titleSet: true } : {}), ...(guide.author && !(b.isbn && b.author) ? { author: guide.author } : {}), ...(b.rtlSet || b.dir != null ? {} : { rtl: !!guide.vertical }) });
   if (cur?.id === id) { cur = S.book(id); head(); rd.repaint(); M.tools(); if (rd.rtl !== (cur.rtl !== false)) rd.set(readerOpt(cur)); }
+}
+// 目次だけを読み直す。問いはそのまま
+async function redoToc(id) {
+  const { toc, tocPages, printed } = await readToc(id), g = S.book(id).guide; if (!toc.length) throw new Error('目次のページが見つかりませんでした');
+  const t0 = g.toc ?? [], k = t => String(t?.title).normalize('NFKC').replace(/\s/g, ''), first = (g.first ?? []).map(f => ({ ...f, index: toc.findIndex(t => k(t) === k(t0[f.index])) })).filter(f => f.index >= 0);
+  await S.save('book', id, { guide: { ...g, toc, tocPages, printed, first }, at: null }); if (cur?.id === id) cur = S.book(id);
 }
 function guideDlg(auto) {
   const id = cur.id, g = cur.guide, p = pace(cur);
@@ -302,12 +318,17 @@ function guideDlg(auto) {
   }
   const first = new Map(g.first.map(f => [f.index, f.why]));
   dlg('読む前の一枚', `${g.about ? `<p>${esc(g.about)}</p>` : ''}<h3>この本で答えを探す問いを、1つ選ぶ</h3><div class="pick">${g.questions.map((q, i) => `<button data-q="${i}" class="${q === cur.question ? 'on' : ''}">${esc(q)}</button>`).join('')}</div><label>自分の問い<input id="gQ" value="${g.questions.includes(cur.question) ? '' : esc(cur.question)}" placeholder="自分の言葉で書いてもいい"></label><div class="acts"><button class="primary grow" data-k="read">読み始める（${blockMin()}分で約${p.block}ページ）</button></div>
-  ${g.toc.length ? `<h3>目次</h3><div class="toc">${g.toc.map((t, i) => { const x = toPdf(cur, t.page); return `<button ${x == null ? 'disabled' : `data-p="${x}"`}><span>${esc(t.title)}${first.has(i) ? `<em>先に読む：${esc(first.get(i))}</em>` : ''}</span><small>${t.page || ''}</small></button>`; }).join('')}</div>${g.printed?.length ? `<p class="sub">押した章とページがずれるときは、ここで直せます（今は${cur.shift || 0}ページ）。</p><div class="seg"><button data-h="-1">1ページ前へ</button><button data-h="1">1ページ後ろへ</button></div>` : '<p class="sub">ページ番号が読めなかったので、章へは飛べません。</p>'}` : '<p class="sub">目次のページは見つかりませんでした。</p>'}`, () => { const v = $('gQ')?.value.trim(); if (v && cur?.id === id) { S.save('book', id, { question: v }); cur = S.book(id); head(); } }).onclick = async e => {
+  ${g.toc.length ? `<h3>目次</h3><div class="toc">${g.toc.map((t, i) => { const x = toPdf(cur, t.page) ?? cur.at?.p?.[i]; return `<button ${x == null ? 'disabled' : `data-p="${x}"`}><span>${esc(t.title)}${first.has(i) ? `<em>先に読む：${esc(first.get(i))}</em>` : ''}</span><small>${t.page || (x != null ? x + 1 : '')}</small></button>`; }).join('')}</div>${g.printed?.length && g.toc.some(t => t.page) ? `<p class="sub">押した章とページがずれるときは、ここで直せます（今は${cur.shift || 0}ページ）。</p><div class="seg"><button data-h="-1">1ページ前へ</button><button data-h="1">1ページ後ろへ</button></div>` : '<p class="sub" id="gAt"></p>'}` : '<p class="sub">目次のページは見つかりませんでした。</p>'}<button class="link" data-k="toc">目次を読み直す（約1円）</button>`, () => { const v = $('gQ')?.value.trim(); if (v && cur?.id === id) { S.save('book', id, { question: v }); cur = S.book(id); head(); } }).onclick = async e => {
     const t = e.target.closest('button'); if (!t) return;
     if (t.dataset.q) { $('gQ').value = ''; await S.save('book', id, { question: g.questions[t.dataset.q] }); cur = S.book(id); head(); $('dBody').querySelectorAll('[data-q]').forEach(b => b.classList.toggle('on', b === t)); }
+    if (t.dataset.k === 'toc') { t.disabled = true; t.textContent = '目次を読んでいます…'; try { await redoToc(id); if (cur?.id === id && t.isConnected) guideDlg(); else toast('目次を読み直しました'); } catch (x) { t.disabled = false; t.textContent = '目次を読み直す（約1円）'; toast(x.message, 1); } return; }
     if (t.dataset.k) shut(); if (t.dataset.p) { shut(); jump(+t.dataset.p); }
     if (t.dataset.h) { const y = $('dBody').scrollTop; await S.save('book', id, { shift: (cur.shift || 0) + +t.dataset.h }); cur = S.book(id); guideDlg(); $('dBody').scrollTop = y; }
   };
+  if ($('gAt')) (async () => {
+    const box = $('gAt'), was = JSON.stringify(cur.at?.p ?? null), a = await M.toc(), { n, all, tool } = await M.readN(); if (!box.isConnected || cur?.id !== id) return; if (JSON.stringify(cur.at?.p ?? null) !== was && document.activeElement !== $('gQ')) { const y = $('dBody').scrollTop; guideDlg(); $('dBody').scrollTop = y; return; }
+    const miss = a.filter(x => x.p == null).length; box.textContent = !miss ? '章の場所は、本の文字から探しました。' : n < all ? (tool ? `目次にページ番号がないので、本の文字から章の場所を探しています。読み取りが進むと、飛べる章が増えます（いま ${n} / ${all}ページ）。` : '目次にページ番号がありません。文字の読み取りデータを受け取ると（設定から）、本の文字から章の場所を探します。') : '薄い色の章は、場所が見つかりませんでした。';
+  })().catch(e => console.warn(e));
 }
 
 // ── 線 ──
