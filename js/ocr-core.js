@@ -65,8 +65,14 @@ export function order(a) {
     const g = []; for (const r of rows) { const c = g.at(-1), u = c && [...c, ...r]; if (c && (r.length > 1 || c.multi) && cut(u, 'q', 'Q', -th * .3).length > 1) { u.multi = 1; g[g.length - 1] = u; } else { const n = [...r]; n.multi = r.length > 1; g.push(n); } }
     return g.flatMap(x => x.length === s.length ? x.sort((m, n) => m.p - n.p) : go(x));
   };
-  const o = go(b), lo = Math.max(...b.map(x => x.Q)), hi = Math.min(...b.map(x => x.q));
-  o.forEach((x, i) => { x.l.end = !o[i + 1] || x.Q < lo - (lo - hi) * .08 || o[i + 1].p < x.p; });   // 行末まで届いていなければ段落の終わり
-  return o.map(x => x.l);
+  const o = go(b).map(x => x.l); ends(o, V); return o;
+}
+// 段落の終わりの行に end をつける。同じ段の中で、行末まで届いていない行が終わり（段組でも正しく見分ける）
+export function ends(a, V) {
+  const r = a.map(l => V ? { q: l.y, Q: l.y + l.h, p: -l.x - l.w, P: -l.x } : { q: l.x, Q: l.x + l.w, p: l.y, P: l.y + l.h });
+  r.forEach((x, i) => {
+    const n = r[i + 1], band = r.filter(y => Math.min(x.Q, y.Q) - Math.max(x.q, y.q) > .5 * Math.min(x.Q - x.q, y.Q - y.q)), lo = Math.max(...band.map(y => y.Q)), hi = Math.min(...band.map(y => y.q));
+    a[i].end = !n || x.Q < lo - (lo - hi) * .08;
+  });
 }
 export const join = a => a.map(l => l.t + (l.e ? '\n' : /[A-Za-z0-9,.]$/.test(l.t) ? ' ' : '')).join('').trim();

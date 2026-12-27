@@ -25,6 +25,7 @@ export async function tx(store, mode, fn) {
   });
 }
 export const get = (s, k) => tx(s, 'readonly', o => o.get(k));
+export const keys = (s, r) => tx(s, 'readonly', o => o.getAllKeys(r));
 export const all = s => tx(s, 'readonly', o => o.getAll());
 export const put = (s, v, k) => tx(s, 'readwrite', o => k === undefined ? o.put(v) : o.put(v, k));
 export const del = (s, k) => tx(s, 'readwrite', o => o.delete(k));
@@ -79,6 +80,8 @@ export async function loadItems() { for (const r of await all('items')) items.se
 export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
 const live = k => [...items.values()].filter(r => r.kind === k && !r.data.deleted);
 export const books = () => live('book').map(r => ({ id: r.id, ...r.data }));
+export const audios = () => live('audio').map(r => ({ id: r.id, ...r.data }));
+export const audio = id => { const r = items.get(id); return r && !r.data.deleted ? { id, ...r.data } : null; };
 export const folders = () => live('folder').map(r => ({ id: r.id, ...r.data })).sort((a, b) => a.name.localeCompare(b.name, 'ja', { numeric: true }));
 export const book = id => { const r = items.get(id); return r && !r.data.deleted ? { id, ...r.data } : null; };
 export const marks = b => live('mark').filter(r => r.data.book === b).map(r => ({ id: r.id, ...r.data })).sort((x, y) => x.page - y.page || x.at - y.at);

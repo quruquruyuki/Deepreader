@@ -44,6 +44,7 @@
   <main>
     <div id="imp" class="imp" hidden></div>
     <div id="hero"></div>
+    <div id="earW"><div id="ear" hidden></div></div>
     <div id="week"></div>
     <div id="lists"></div>
     <div id="filt" hidden><input id="fq" type="search" placeholder="書名・著者で探す" aria-label="書名・著者で探す"><div id="chips"></div><div class="srt"><select id="fs" aria-label="並べる順"><option value="last">最近読んだ順</option><option value="added">入れた順</option><option value="title">書名順</option><option value="author">著者順</option></select><button id="mkF">フォルダを作る</button><button id="edB">選ぶ</button><div class="seg" id="fz" aria-label="表紙の大きさ"><button data-z="s">小</button><button data-z="m">中</button><button data-z="l">大</button></div></div></div>
@@ -67,11 +68,12 @@
     <div class="row fl"><button id="rGuide"></button><button id="rPen" aria-pressed="false"></button><span class="sp"></span><button id="rBm"></button><button id="rPg"></button><span class="sp"></span><button id="rLive"></button></div>
     <div class="row"><span id="rPos"></span><button id="rRet" class="link" hidden></button><span id="rEta"></span></div>
     <div class="row nav"><button id="rThumb"></button><button id="rL" aria-label="左の章へ"></button><input type="range" id="rRange" min="0" step="1" aria-label="ページ"><button id="rR" aria-label="右の章へ"></button><button id="rSet"></button></div>
-    <div class="row"><span class="sp"></span><button id="rDone">読み終えた</button></div>
+    <div class="row"><button id="rEar">耳で聞く</button><span class="sp"></span><button id="rDone">読み終えた</button></div>
   </div>
   <div id="load">開いています…</div>
 </section>
 
+<div id="mini" hidden></div>
 <dialog id="dlg"><div class="dhead"><b id="dTitle"></b><button class="ghost" id="dClose">閉じる</button></div><div class="dbody" id="dBody"></div></dialog>
 
 <script src="/motion/motion.js"></script>

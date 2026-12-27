@@ -1,0 +1,132 @@
+// 耳で聞く：読み取った文字を章ごとに音声にして、iPhoneでも聞けるようにする。聞いた所までしおりも進む
+import * as S from './store.js';
+import { ends } from './ocr-core.js';
+const wait = ms => new Promise(ok => setTimeout(ok, ms)), FN = 'deepbook-voice', CPS = 5.6;   // 1秒に読む文字数の目安
+const NUM = /^[\s\-–—―・.,．、|()（）]*(?:[0-9０-９]{1,4}|[ivxlcIVXLC]{1,6}|[〇一二三四五六七八九十百]{1,5})[\s\-–—―・.,．、|()（）]*$/;
+// ページの文字から、読み上げないもの（ページ番号・柱・ふりがな）を外す
+export function clean(pages) {
+  const k = s => s.replace(/[\s0-9０-９〇一二三四五六七八九十]/g, ''), seen = new Map(), edge = l => l.y < .1 || l.y + l.h > .9 || l.x < .06 || l.x + l.w > .94;
+  for (const p of pages) for (const t of new Set((p.lines ? p.lines.filter(edge).map(l => l.t) : [p.text.split('\n')[0], p.text.split('\n').at(-1)]).map(k).filter(Boolean))) seen.set(t, (seen.get(t) || 0) + 1);
+  return pages.map(p => {
+    let s;
+    if (p.lines) {
+      const th = p.lines.map(l => Math.min(l.w * .7, l.h)).sort((a, b) => a - b)[p.lines.length >> 1] || 0, V = p.lines.reduce((n, l) => n + (l.h > l.w * .7 ? l.t.length : -l.t.length), 0) > 0;
+      const L = p.lines.filter(l => !(edge(l) && (NUM.test(l.t) || seen.get(k(l.t)) > 1 || (V && l.w * .7 > l.h * 1.5 && l.t.length < 30))) && !(l.t.length < 9 && Math.min(l.w * .7, l.h) < th * .55)); ends(L, V); s = L.map((l, i) => l.t + (l.end && i < L.length - 1 ? '\n' : /[A-Za-z0-9,.]$/.test(l.t) ? ' ' : '')).join('');
+    } else { const a = p.text.split('\n').map(x => x.trim()).filter(Boolean); while (a.length && (NUM.test(a[0]) || seen.get(k(a[0])) > 1 && a[0].length < 30)) a.shift(); while (a.length && (NUM.test(a.at(-1)) || seen.get(k(a.at(-1))) > 1 && a.at(-1).length < 30)) a.pop(); s = a.join('\n'); }
+    s = s.replace(/https?:\/\/\S+/g, '').replace(/[※†‡＊]\s*\d*/g, '').replace(/[ \t　]+/g, ' ').trim(); return { p: p.p, t: s.replace(/\s/g, '').length < 12 ? '' : s };
+  });
+}
+// 文の切れ目で分ける。どのページの文字かも残す
+export function chunks(pages, max = 420) {
+  let all = '', at = []; for (const { p, t } of pages) if (t) { at.push([all.length, p]); all += t + (/[。．.！？!?」』）)]$/.test(t) ? '\n' : ''); }
+  const o = []; let i = 0; while (i < all.length) { let e = Math.min(all.length, i + max); if (e < all.length) { const w = all.slice(i, e), m = Math.max(...['\n', '。', '！', '？', '」'].map(c => w.lastIndexOf(c))); e = m > max * .35 ? i + m + 1 : Math.max(w.lastIndexOf('、') + 1 || max, 40) + i; } const t = all.slice(i, e).trim(); if (t) o.push({ t, i, e, at: at.filter(([q]) => q >= i && q < e).map(([q, p]) => [(q - i) / (e - i), p]) }); i = e; }
+  return o;
+}
+export function ear(C) {
+  const { $, esc, toast, dlg, shut, cfg, api, mins, ic, cover } = C, box = $('ear'), A = new Audio(); A.preload = 'auto';
+  const list = () => S.audios(), hms = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
+  const opt = () => ({ voice: 'Kore', tier: 'natural', rate: 1, ...cfg.get('ear', {}) }), setOpt = p => cfg.set('ear', { ...cfg.get('ear', {}), ...p });
+  const perMin = t => (t === 'light' ? 6 : 9) * (Date.now() >= Date.UTC(2027, 0, 1) ? 2 : 1) * 25 * 60 / 1e6 * 162;
+  // ── 作る ──
+  let job = null;
+  async function say(text, o) {
+    const { data } = await C.sb.auth.getSession(), t = data.session?.access_token; if (!t) throw new Error(navigator.onLine ? 'ログインし直してください（設定から）' : 'インターネットにつながっていません');
+    let r; try { r = await fetch(`${C.SB}/functions/v1/${FN}`, { method: 'POST', headers: { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'tts', text, voice: o.voice, tier: o.tier }) }); } catch { throw new Error('インターネットにつながっていません'); }
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `エラー（${r.status}）`);
+    const yen = +r.headers.get('x-yen') || 0, b = await r.arrayBuffer(); C.spend(yen); return { b, yen, sec: (b.byteLength - 44) / 48000 };
+  }
+  const hash = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(s)))].map(x => x.toString(16).padStart(2, '0')).join('');
+  // 途中で止まっても、作った分は取っておいて続きから
+  async function part(text, o) {
+    const key = 'w:' + await hash([o.voice, o.tier, text].join('|')), had = await S.get('blobs', key); if (had) return { b: had, yen: 0, sec: (had.byteLength - 44) / 48000 };
+    let r; for (let n = 0; ; n++) { try { r = await say(text, o); if (r.sec < text.length / 14 && text.length > 40) throw new Error('音声が途中で切れました'); break; } catch (e) { if (n >= 2 || /ログイン|つながって/.test(e.message)) throw e; await wait(3000 * (n + 1)); } }
+    await S.put('blobs', r.b, key).catch(() => {}); return r;
+  }
+  async function make(b, ch, pages, o) {
+    const cs = chunks(clean(pages)); if (!cs.length) throw new Error('読み上げる文字がありませんでした');
+    job = { title: ch.title, book: b.title, n: 0, all: cs.length, err: '' }; show(); const w = new Worker(new URL('./mp3-worker.js', import.meta.url), { type: 'module' }); let lock;
+    const put = (m, tr) => new Promise((ok, ng) => { w.onmessage = ({ data }) => data.err ? ng(new Error(data.err)) : ok(data); w.onerror = () => ng(new Error('MP3にできませんでした')); w.postMessage(m, tr ?? []); });
+    try {
+      lock = await navigator.wakeLock?.request('screen').catch(() => null); await put({ start: 1 }); const marks = []; let sec = 0, yen = 0; const jobs = new Map(), get = i => { if (i < cs.length && !jobs.has(i)) { const q = part(cs[i].t, o); q.catch(() => {}); jobs.set(i, q); } return jobs.get(i); };
+      for (let i = 0; i < cs.length; i++) { get(i); get(i + 1); const r = await get(i); jobs.delete(i); for (const [f, p] of cs[i].at) marks.push([p, Math.round((sec + f * r.sec) * 10) / 10]); sec += r.sec + .3; yen += r.yen; await put({ wav: r.b.slice(0) }); job.n = i + 1; show(); }
+      const { mp3 } = await put({ end: 1 }), id = S.newId();
+      await S.put('blobs', mp3, 'a:' + id); await S.save('audio', id, { book: b.id, bt: b.title, title: ch.title, from: ch.a, to: ch.z, sec: Math.round(sec), size: mp3.byteLength, marks, voice: o.voice, tier: o.tier, at: Date.now(), pos: 0, up: false });
+      await S.del('blobs', IDBKeyRange.bound('w:', 'w:\uffff')); job = null; await upload(id).catch(e => toast('音声はできましたが、iPhoneへ送れていません。ホームから送り直せます', 1)); toast(`「${ch.title}」の音声ができました（約${yen.toFixed(0)}円）`); show(); return id;
+    } catch (e) { job = { ...job, err: e.message }; show(); throw e; } finally { w.terminate(); lock?.release().catch(() => {}); }
+  }
+  async function upload(id) {
+    const d = await S.get('blobs', 'a:' + id); if (!d) throw new Error('音声がこの端末にありません'); const { url } = await api({ action: 'put', id }, FN);
+    const r = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'audio/mpeg', 'x-upsert': 'true' }, body: new Blob([d], { type: 'audio/mpeg' }) }); if (!r.ok) throw new Error('送れませんでした'); await S.save('audio', id, { up: true }); C.sync();
+  }
+  // ── 作る画面 ──
+  async function makeDlg() {
+    const b = C.book(), P = C.pdf(); if (job && !job.err) return dlg('耳で聞く', `<p>「${esc(job.title)}」の音声を作っています（${job.n} / ${job.all}）。終わってから、次の章を作れます。</p>`);
+    const rd = C.rd, toc = (await C.toc()).filter(x => x.p != null).sort((x, y) => x.p - y.p), lv = toc.length ? Math.min(...toc.map(x => x.d)) : 0, mk = (l, a, z) => ({ title: l, a, z: Math.min(b.pages - 1, z) }), end = (i, f) => { const n = toc.slice(i + 1).find(x => x.p > toc[i].p && f(x)); return (n ? n.p : b.pages) - 1; };
+    const chs = [...toc.map((x, i) => ({ ...mk(x.title, x.p, end(i, y => y.d <= x.d)), d: x.d - lv })), ...[10, 20].map(n => ({ ...mk(`${rd.cur + 1}ページから${n}ページ分`, rd.cur, rd.cur + n - 1), d: 0 }))]; let sel = chs.findLastIndex((c, i) => i < toc.length && c.a <= rd.last && c.z >= rd.cur); if (sel < 0) sel = toc.length;
+    const T = await S.texts(b.id), draw = () => {
+      const o = opt(), c = chs[sel]; let n = 0, k = 0; for (let i = c.a; i <= c.z; i++) if (T.has(i)) { n += T.get(i).length; k++; } const N = c.z - c.a + 1, len = k ? n / k * N : N * 550, m = len / CPS / 60, made = list().find(x => x.book === b.id && x.from === c.a && x.to === c.z);
+      dlg('耳で聞く', `<label>音声にする所<select id="eC">${chs.map((x, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${'　'.repeat(x.d)}${esc(x.title)}（${x.a + 1}〜${x.z + 1}）</option>`).join('')}</select></label>
+        <h3>声</h3><div class="seg">${[['Kore', '女性'], ['Charon', '男性']].map(([v, l]) => `<button data-v="${v}" class="${o.voice === v ? 'on' : ''}">${l}</button>`).join('')}</div><div class="seg" style="margin-top:8px">${[['natural', '自然な声'], ['light', '軽い声（安い）']].map(([v, l]) => `<button data-t2="${v}" class="${o.tier === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+        <div class="acts"><button data-k="try">出だしだけ試しに聞く（約${Math.max(1, Math.round(perMin(o.tier) * .6))}円）</button></div><div id="eT"></div>
+        <p>${N}ページ・聞くと約${Math.max(1, Math.round(m))}分・約${Math.max(1, Math.round(m * perMin(o.tier)))}円</p>${made ? '<p class="sub">この所の音声は、もう作ってあります。</p>' : ''}<p class="sub">文字をAI（Gemini）に送って声にします。作っている間は、アプリを開いたままにしてください。本は読んでいて大丈夫です。</p><p class="err" id="eE"></p><div class="acts"><button class="primary" data-k="go">この所を音声にする</button></div>`);
+      $('eC').onchange = e => { sel = +e.target.value; draw(); };
+      $('dBody').onclick = async e => {
+        const t = e.target.closest('button'); if (!t) return; if (t.dataset.v) { setOpt({ voice: t.dataset.v }); return draw(); } if (t.dataset.t2) { setOpt({ tier: t.dataset.t2 }); return draw(); } const c = chs[sel], o = opt(), k = t.dataset.k; if (!k) return;
+        t.disabled = true; const say2 = s => { if ($('eE')) { $('eE').className = 'sub'; $('eE').textContent = s; } }, bad = x => { t.disabled = false; if ($('eE')) { $('eE').className = 'err'; $('eE').textContent = x.message; } else toast(x.message, 1); };
+        try {
+          const read = async (a, z) => { const o = []; for (let i = a; i <= z; i++) { if (C.pdf() !== P) throw new Error('本が閉じられたので、やめました'); say2(`文字を読んでいます（${i - a + 1} / ${z - a + 1}）`); o.push(await C.need(i, s => say2(`${i - a + 1} / ${z - a + 1}ページ目：${s}`))); } return o; };
+          if (k === 'try') { let ps = [], cs = []; for (let i = c.a; i <= Math.min(c.z, c.a + 4) && !cs.length; i++) { ps.push(...await read(i, i)); cs = chunks(clean(ps), 180); } if (!cs.length) throw new Error('出だしに読み上げる文字がありませんでした'); say2('声を作っています…'); const r = await part(cs[0].t, o); if (!$('eT')) return; A.pause(); $('eT').innerHTML = `<audio controls src="${URL.createObjectURL(new Blob([r.b], { type: 'audio/wav' }))}"></audio>`; $('eT').firstChild.play().catch(() => {}); say2(''); t.disabled = false; }
+          if (k === 'go') { const ps = await read(c.a, c.z); if (!$('eE')) return; shut(); toast('音声を作り始めました'); make(b, c, ps, o).catch(x => toast('音声を作れませんでした：' + x.message, 1)); }
+        } catch (x) { bad(x); }
+      };
+    }; draw();
+  }
+  // ── 聞く ──
+  let now = null, url = null, heard = null, tick = 0; const has = new Set(), getting = new Set();
+  const pageAt = a => { let p = a.from; for (const [q, s] of a.marks ?? []) if (s <= A.currentTime + .5) p = q; return p; };
+  function keep(fin) {
+    if (!now) return; const a = S.audio(now); if (!a) return; const pos = fin ? a.sec : Math.round(A.currentTime), p = fin ? a.to : pageAt(a), b = S.book(a.book); S.save('audio', now, { pos, done: fin || a.done && pos > a.sec - 20 || false });
+    if (b && heard?.sec >= 10 && p > (b.page || 0)) S.save('book', b.id, { page: p, earAt: Date.now(), last: Date.now(), ...(b.status === 'done' ? {} : { status: 'reading', started: b.started ?? Date.now() }) });
+    if (heard?.sec >= 15) S.save('session', heard.id, { book: a.book, start: heard.start, end: Date.now(), sec: heard.sec, from: heard.from, to: p, pages: 0, ear: 1 });
+  }
+  async function play(id, go = true) {
+    if (now !== id) { keep(); const a = S.audio(id), d = await S.get('blobs', 'a:' + id); if (!d) return fetchOne(id); if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(new Blob([d], { type: 'audio/mpeg' })); now = id; heard = null; A.src = url; A.playbackRate = A.defaultPlaybackRate = opt().rate; const at = a.done || a.pos > a.sec - 5 ? 0 : a.pos || 0; A.onloadedmetadata = () => { if (at) A.currentTime = at; A.playbackRate = opt().rate; }; meta(a); }
+    if (go) await A.play().catch(e => { if (e.name !== 'AbortError') toast('もう一度、再生を押してください'); }); bar();
+  }
+  function meta(a) {
+    if (!('mediaSession' in navigator)) return; const M = navigator.mediaSession, c = cover(a.book); M.metadata = new MediaMetadata({ title: a.title, artist: a.bt, album: 'Deepreader', artwork: c ? [{ src: c, sizes: '420x600', type: 'image/jpeg' }] : [] });
+    const on = (k, f) => { try { M.setActionHandler(k, f); } catch {} }; on('play', () => A.play()); on('pause', () => A.pause()); on('seekbackward', e => skip(-(e?.seekOffset || 15))); on('seekforward', e => skip(e?.seekOffset || 30)); on('seekto', e => { A.currentTime = e.seekTime; }); on('previoustrack', () => skip(-15)); on('nexttrack', () => skip(30));
+  }
+  const skip = n => { A.currentTime = Math.max(0, Math.min((A.duration || 1e9) - .5, A.currentTime + n)); bar(); }, next = a => list().filter(x => x.book === a.book && x.from > a.from && has.has(x.id)).sort((x, y) => x.from - y.from)[0];
+  A.onplay = () => { const a = S.audio(now); if (a && !heard) heard = { id: S.newId(), start: Date.now(), sec: 0, from: pageAt(a) }; show(); }; A.onpause = () => { keep(); show(); }; A.onseeked = () => bar();
+  A.onended = () => { const a = S.audio(now); keep(true); heard = null; const n = a && next(a); if (n) play(n.id); else { now = null; show(); } };
+  A.onerror = () => { if (now) { toast('この音声を再生できませんでした', 1); now = null; show(); } };
+  let lastT = Date.now(); setInterval(() => { const t = Date.now(), d = Math.min(5, (t - lastT) / 1000); lastT = t; if (A.paused || !now) return; if (heard) { heard.sec = Math.round((heard.sec + d) * 10) / 10; } if (++tick % 20 === 0) keep(); bar(); }, 1000);
+  addEventListener('pagehide', () => keep()); document.addEventListener('visibilitychange', () => document.hidden && keep());
+  async function fetchOne(id, quiet) {
+    if (getting.has(id)) return; getting.add(id); show(); try { const { url } = await api({ action: 'get', id }, FN), r = await fetch(url); if (!r.ok) throw new Error('受け取れませんでした'); await S.put('blobs', await r.arrayBuffer(), 'a:' + id); has.add(id); if (!quiet) toast('受け取りました。再生を押すと聞けます'); } catch (e) { if (!quiet) toast('音声を受け取れませんでした：' + e.message, 1); } finally { getting.delete(id); show(); }
+  }
+  // ホームの「耳で聞く」
+  let shown = '';
+  async function show() {
+    const ks = await S.keys('blobs', IDBKeyRange.bound('a:', 'a:\uffff')); has.clear(); for (const k of ks) has.add(k.slice(2)); for (const k of ks) if (!S.audio(k.slice(2))) S.del('blobs', k);
+    const a = list().sort((x, y) => (x.done || 0) - (y.done || 0) || (y.pos > 0) - (x.pos > 0) || (x.book === y.book ? x.from - y.from : y.at - x.at)); box.hidden = !a.length && !job;
+    const h = `${a.length || job ? '<h2>耳で聞く</h2>' : ''}${job ? `<div class="ej"><p>${job.err ? `「${esc(job.title)}」の音声作りが止まりました：${esc(job.err)}` : `「${esc(job.title)}」の音声を作っています（${job.n} / ${job.all}）`}</p>${job.err ? '<p class="sub">もう一度作ると、できた所の続きから始まります。</p><button data-e="x">閉じる</button>' : `<i><b style="width:${job.n / job.all * 100}%"></b></i>`}</div>` : ''}${a.map(x => { const on = now === x.id && !A.paused, r = x.done ? 0 : x.sec - (x.pos || 0), c = cover(x.book); return `<div class="er${x.done ? ' dn' : ''}"><button class="ep" ${has.has(x.id) ? `data-play="${x.id}"` : `data-get="${x.id}"`} ${getting.has(x.id) || !has.has(x.id) && !x.up ? 'disabled' : ''} aria-label="${has.has(x.id) ? (on ? '止める' : '再生') : '受け取る'}">${ic(has.has(x.id) ? (on ? 'pause' : 'play') : 'down')}</button>${c ? `<img src="${c}" alt="">` : ''}<div><b>${esc(x.title)}</b><small>${esc(x.bt)}</small><small>${getting.has(x.id) ? '受け取っています…' : !has.has(x.id) ? (x.up ? `${mins(x.sec)}・この端末にはまだありません（${(x.size / 1e6).toFixed(1)}MB）` : '作った端末から、まだ送られていません') : x.done ? `聞き終えた・${mins(x.sec)}` : x.pos ? `あと${mins(r)}` : mins(x.sec)}${x.tier === 'light' ? '・軽い声' : ''}</small>${has.has(x.id) && !x.up ? `<button class="link" data-up="${x.id}">iPhoneへ送り直す</button>` : ''}</div><button class="ghost" data-rm="${x.id}" aria-label="消す">${ic('x')}</button></div>`; }).join('')}`;
+    if (h !== shown) { shown = h; box.innerHTML = h; } bar();
+    // 聞いていない音声は、ホームを開いたときに受け取っておく
+    if (navigator.onLine && cfg.get('in', 0)) { const g = a.find(x => x.up && !x.done && !has.has(x.id) && !tried.has(x.id)); if (g && !getting.size) { tried.add(g.id); fetchOne(g.id, true); } }
+  }
+  const tried = new Set();
+  function bar() {
+    const m = $('mini'), a = now && S.audio(now); m.hidden = !a; document.body.classList.toggle('hasmini', !!a); if (!a) return; if (!m.firstChild) m.innerHTML = `<button data-m="b" aria-label="15秒もどる">−15</button><button data-m="p"></button><button data-m="f" aria-label="30秒すすむ">+30</button><div><b></b><input type="range" min="0" step="1" aria-label="再生の位置"><small></small></div><button data-m="r"></button><button data-m="x" aria-label="閉じる">${ic('x')}</button>`;
+    m.querySelector('[data-m=p]').innerHTML = ic(A.paused ? 'play' : 'pause'); m.querySelector('[data-m=p]').setAttribute('aria-label', A.paused ? '再生' : '止める'); m.querySelector('b').textContent = a.title; const r = m.querySelector('input'), t = drag ?? A.currentTime; r.max = Math.floor(A.duration || a.sec); if (drag == null) r.value = t; m.querySelector('small').textContent = `${hms(t)} / ${hms(A.duration || a.sec)}　${pageAt(a) + 1}ページ`; m.querySelector('[data-m=r]').textContent = opt().rate + '倍';
+    try { if (A.duration) navigator.mediaSession?.setPositionState?.({ duration: A.duration, position: Math.min(A.currentTime, A.duration), playbackRate: A.playbackRate }); } catch {}
+  }
+  let drag = null; $('mini').addEventListener('input', e => { drag = +e.target.value; bar(); }); $('mini').addEventListener('change', e => { A.currentTime = +e.target.value; drag = null; bar(); });
+  $('mini').addEventListener('click', e => { const k = e.target.closest('[data-m]')?.dataset.m; if (k === 'b') skip(-15); if (k === 'f') skip(30); if (k === 'p') A.paused ? A.play() : A.pause(); if (k === 'r') { const R = [1, 1.2, 1.4, 1.6, 1.8, 2, .8], v = R[(R.indexOf(opt().rate) + 1) % R.length]; setOpt({ rate: v }); A.playbackRate = v; bar(); } if (k === 'x') { A.pause(); keep(); now = heard = null; show(); } });
+  box.addEventListener('click', async e => {
+    const t = e.target.closest('button'), d = t?.dataset; if (!d) return; if (d.play) { if (now === d.play && !A.paused) A.pause(); else play(d.play); } if (d.get) fetchOne(d.get); if (d.e) { job = null; show(); } if (d.up) { t.disabled = true; upload(d.up).then(() => toast('送りました'), x => toast(x.message, 1)).finally(show); }
+    if (d.rm) { const a = S.audio(d.rm); dlg('音声を消す', `<p>「${esc(a.title)}」の音声を、全部の端末から消します。本と読んだ記録は残ります。</p><div class="acts"><button class="danger" id="erY">消す</button></div>`); $('erY').onclick = async () => { shut(); if (now === a.id) { A.pause(); now = heard = null; } await S.save('audio', a.id, { deleted: true }); await S.del('blobs', 'a:' + a.id); if (a.up) api({ action: 'del', id: a.id }, FN).catch(() => {}); show(); }; }
+  });
+  return { show, makeDlg, busy: () => job && !job.err, playing: () => !A.paused };
+}

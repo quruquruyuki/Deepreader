@@ -12,5 +12,6 @@
 - シークレット：ALLOWED_EMAIL / ANTHROPIC_API_KEY / NOTION_API_KEY
 - モデル：`app_settings`（app = deepbook）の `guide_model`（目次）/ `read_model`（線の文字）/ `note_model`（ノート）
 - 本棚：`img/shelf-*.jpg`（自作の木目。1段の高さは css の `--rh`）。フォルダは `dp_items` の kind = folder、本は `book.folder` にフォルダのidを持つ（1段だけ、入れ子なし）
+- 耳で聞く：`js/ear.js`（文字の掃除・分割・作る・再生）、`js/mp3-worker.js`、関数 `deepbook-voice`（Gemini の声、鍵はほかのアプリと共通）、置き場は Storage `deepbook-audio`（非公開）、記録は kind = audio。端末の中は blobs の a:（MP3）と w:（作りかけ）
 - 全アプリ共通の動き `/motion/` を読み込む（読む画面は `data-m-off`）
 - ファイルを足したら `sw.js` の FILES と V（版）も直す

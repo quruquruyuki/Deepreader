@@ -7,6 +7,7 @@ const SB = 'https://oqtyorwlrnrcyjxiassg.supabase.co';
 const sb = supabase.createClient(SB, 'sb_publishable_5KRsDfHG07lsUL7uUr6zpQ_2ehucxbJ');
 import { log, span } from './log.js';
 import * as O from './ocr.js';
+import { ear } from './ear.js';
 const $ = id => document.getElementById(id), cfg = S.cfg;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const toast = (m, bad) => window.Motion?.toast ? Motion.toast(m, { type: bad ? 'error' : 'ok' }) : console.log(m);
@@ -26,9 +27,9 @@ async function api(body, fn = 'deepbook') {
   let r; try { r = await fetch(`${SB}/functions/v1/${fn}`, { method: 'POST', headers: { Authorization: 'Bearer ' + t, ...(form ? {} : { 'Content-Type': 'application/json' }) }, body: form ? body : JSON.stringify(body) }); }
   catch { throw new Error('インターネットにつながっていません'); }
   const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || `エラー（${r.status}）`);
-  if (d.yen) { const m = day().slice(0, 7), c = cfg.get('yen', {}); cfg.set('yen', { m, v: (c.m === m ? c.v : 0) + d.yen }); }
-  return d;
+  spend(d.yen); return d;
 }
+function spend(yen) { if (!yen) return; const m = day().slice(0, 7), c = cfg.get('yen', {}); cfg.set('yen', { m, v: (c.m === m ? c.v : 0) + yen }); }
 let syncing, syncT, again;
 function syncSoon(ms = 3000) { clearTimeout(syncT); syncT = setTimeout(sync, ms); }
 async function sync() {
@@ -37,11 +38,16 @@ async function sync() {
     for (let more = true, n = 0; more && n < 30; n++) {
       const rows = S.dirtyRows(), r = await api({ action: 'sync', since: cfg.get('rev', 0), rows: rows.map(({ id, kind, data, updated }) => ({ id, kind, data, updated })) });
       const ch = await S.applyRemote(rows, r.rows); cfg.set('rev', r.rev); more = r.more || rows.length === 300;
-      if (ch && !$('shelf').hidden) renderShelf();
+      if (ch && !$('shelf').hidden) renderShelf(); if (ch) heardOn();
     }
   } catch (e) { console.warn('sync', e); } finally { syncing = false; if (again) { again = false; syncSoon(); } }
 }
 S.setOnDirty(() => syncSoon());
+// 本を開いている間に、別の端末で聞いた分が届いたとき
+function heardOn() {
+  const b = cur && S.book(cur.id); if (!b || !rdy || !b.earAt || b.earAt === cur.earAt || b.page <= rd.last || $('dlg').open) return; const p = b.page; cur = b;
+  dlg('続きから読む', `<p>耳で${p + 1}ページまで聞いています。そこから読みますか？</p><div class="acts"><button class="primary" id="hoY">${p + 1}ページへ移る</button><button id="hoN">今のページのまま</button></div>`); $('hoY').onclick = () => { shut(); jump(p); }; $('hoN').onclick = shut;
+}
 
 // ── ダイアログ ──
 let onClose, openedAt = 0;
@@ -53,7 +59,7 @@ $('dlg').addEventListener('click', e => { if (e.target === $('dlg') && Date.now(
 
 // ── 読む速さと読了予定 ──
 function pace(b) {
-  const all = S.sessions(), own = all.filter(s => s.book === b.id), sum = (a, k) => a.reduce((t, s) => t + (s[k] || 0), 0);
+  const all = S.sessions().filter(s => !s.ear), own = all.filter(s => s.book === b.id), sum = (a, k) => a.reduce((t, s) => t + (s[k] || 0), 0);
   const src = sum(own, 'pages') >= 5 ? own : sum(all, 'pages') >= 10 ? all : null;
   const perMin = src ? Math.min(6, Math.max(.2, sum(src, 'pages') / Math.max(1, sum(src, 'sec') / 60))) : 1;
   const left = Math.max(0, b.pages - 1 - (b.page || 0));
@@ -92,7 +98,7 @@ async function renderShelf() {
     const p = pace(h), pc = (h.page + 1) / h.pages * 100;
     $('hero').innerHTML = `<div class="hero"><button class="bk" data-open="${h.id}" aria-label="続きを読む">${im(h)}</button><div><h3>${esc(h.title)}</h3><p class="sub">${esc(h.author || '')}</p>${h.question ? `<p class="q">${esc(h.question)}</p>` : ''}<div class="depth"><i style="width:${pc}%"></i>${(h.guide?.toc ?? []).map(t => toPdf(h, t.page)).filter(x => x).map(x => `<b style="left:${x / h.pages * 100}%"></b>`).join('')}</div><p class="sub">${Math.round(pc)}%・残り${p.left}ページ・このペースなら${md(p.eta)}に読了</p><div class="acts"><button class="primary" data-open="${h.id}">続きを読む</button><button data-info="${h.id}">詳細</button></div></div></div>`;
   } else $('hero').innerHTML = '';
-  Log.draw();
+  Log.draw(); Ear.show();
   const sec = (t, a, f, n = a.length) => a.length ? `<h2>${t}<span>${n}冊</span></h2><div class="grid">${a.map(b => `<button class="bk${b.fav ? ' fav' : ''}" data-info="${b.id}">${im(b)}${b.fav ? ic('heart', 1) : ''}<span>${esc(b.title)}</span><small>${have.has(b.id) ? f(b) : 'PDFはこの端末にありません'}</small></button>`).join('')}</div>` : '';
   $('lists').innerHTML = sec('読書中', rd.slice(1), b => `${Math.round((b.page + 1) / b.pages * 100)}%`) + sec('未読', un.slice(0, 6), b => `${b.pages}ページ`, un.length) + (un.length > 6 || dn.length ? `<button class="link more" data-tab="all">本棚で全部見る（${bs.length}冊）</button>` : '');
   // 本棚：全部の本を並べる
@@ -110,7 +116,7 @@ async function renderShelf() {
   $('all').innerHTML = `<div class="shelf ${size}">${cells || `<p class="sub">${wide ? '合う本がありません。' : fol ? 'まだ空です。「この棚に本を入れる」で選べます。' : bs.length ? '本は全部フォルダに入っています。' : '「本を追加」からPDFを入れると、ここに並びます。'}</p>`}</div>`;
   const fo = fs.find(f => f.id === fol); $('fHead').hidden = !fo || wide; if (fo) $('fHead').innerHTML = `<button data-up>‹ 本棚</button><b>${esc(fo.name)}</b><button data-fadd>この棚に本を入れる</button><button data-fren>名前を変える</button><button data-fdel>フォルダをなくす</button>`;
   $('mkF').hidden = !!fol; $('edB').textContent = sel ? 'やめる' : '選ぶ'; $('pick').hidden = !sel; if (sel) $('pick').innerHTML = `<b>${sel.size}冊</b><button data-psel>${a.length && a.every(b => sel.has(b.id)) ? '全部外す' : '全部選ぶ'}</button><span class="sp"></span>${into ? `<button class="primary" data-pin ${sel.size ? '' : 'disabled'}>「${esc(fs.find(f => f.id === into)?.name ?? '')}」に入れる</button>` : `${[...sel].some(id => inn(S.book(id) ?? {})) ? '<button data-pout>フォルダから出す</button>' : ''}<button class="primary" data-pmove ${sel.size ? '' : 'disabled'}>フォルダに入れる</button>`}`;
-  const all = cfg.get('tab', 'home') === 'all'; for (const k of ['hero', 'week', 'lists']) $(k).hidden = all; $('all').hidden = !all; $('shelf').classList.toggle('wood', all); tint(); if (!all) { $('fHead').hidden = true; $('pick').hidden = true; } $('filt').hidden = !all || !bs.length; for (const x of $('tab').children) x.setAttribute('aria-selected', (x.dataset.tab === 'all') === all);
+  const all = cfg.get('tab', 'home') === 'all'; for (const k of ['hero', 'earW', 'week', 'lists']) $(k).hidden = all; $('all').hidden = !all; $('shelf').classList.toggle('wood', all); tint(); if (!all) { $('fHead').hidden = true; $('pick').hidden = true; } $('filt').hidden = !all || !bs.length; for (const x of $('tab').children) x.setAttribute('aria-selected', (x.dataset.tab === 'all') === all);
   heal(bs);
 }
 // 表紙がない本は、1ページ目から作る
@@ -375,6 +381,8 @@ async function saveNotion(id, to, note, star, date) {
 }
 
 const M = menu({ idle: () => Date.now() - lastAct, from: b => { const s = span(b); return s && !s.only ? s.a : null; }, when: b => { const s = span(b); return s && Log.say(b, s); }, toast, dlg, shut, rd, api, cur: () => cur, setCur: b => { cur = b; }, pdf: () => pdf, head, ui, leave, openBook, swap, jump, guideDlg, marksDlg, noteDlg, toPdf, pace, md, mins, renderShelf, cov, firstPage: async (id, size) => { const p = await openPdf(id, size); try { return await jpeg(p, 0, 420, .8); } finally { p.destroy(); } } });
+const Ear = ear({ $, esc, toast, dlg, shut, cfg, api, mins, ic, sb, SB, spend, sync, rd, book: () => cur, pdf: () => pdf, cover: id => cov.get(id), toc: () => M.toc(), need: (i, f) => M.need(i, f) });
+$('rEar').onclick = () => Ear.makeDlg();
 
 // ── 設定・ログイン ──
 const mb = n => n >= 1e9 ? (n / 1e9).toFixed(2) + 'GB' : n >= 1e5 ? (n / 1e6).toFixed(1) + 'MB' : n ? Math.max(1, Math.round(n / 1e3)) + 'KB' : '0';
