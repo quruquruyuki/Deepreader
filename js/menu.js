@@ -24,7 +24,7 @@ export const ic = (n, fill) => `<svg class="ic" viewBox="0 0 24 24" fill="${fill
 
 // ── 設定の初期値 ──
 const V = { gap: 0, fit: 'all', margin: 0, cover: true, axis: 'x', fx: 'scroll', bg: 'white', draw: 'pdf', f: {}, con: 1.2, bri: 1 };
-const RS = { edge: 'turn', dbl: 'zoom', up: 'close', three: 'book', scope: 'all', navEnd: false, stat: false, prog: false, tools: true, live: true, bm: true, shadow: false, art: true, ocr: 'here', blk: true, autoBlank: false, keyLR: 'look', keyUD: true, keySp: true };
+const RS = { edge: 'turn', dbl: 'zoom', up: 'close', three: 'book', scope: 'all', navEnd: false, stat: false, prog: false, tools: true, live: true, bm: true, shadow: false, art: true, ocr: 'here', blk: true, auto: true, autoBlank: false, keyLR: 'look', keyUD: true, keySp: true };
 export const rs = () => ({ ...RS, ...cfg.get('rs', {}) });
 const setRs = p => cfg.set('rs', { ...cfg.get('rs', {}), ...p });
 export const vs = b => ({ ...V, ...cfg.get('def', {}), ...(b.v ?? {}) });
@@ -153,14 +153,30 @@ export function menu(C) {
     else { await data(say); say?.('文字を読み取っています…'); const r = await O.read(P, i, p => say?.(`文字を読み取っています（${Math.round(p * 100)}%）`)); text = r.text; await S.saveLines(id, i, r.lines); }
     await S.saveText(id, i, text); if (T?.id === id) T.map.set(i, text); return text;
   }
-  async function ocrAll(how) {
+  async function ocrAll(how, quiet) {
     if (ocr.on) return; const me = ocr = { on: true, err: '', how, ms: 0, n: 0, say: '' }, b = book(), P = C.pdf(), t = await words(), q = [...Array(b.pages).keys()].filter(i => !t.map.has(i)), go = () => me.on && C.pdf() === P; let bad = 0, lock;
     prog(); try {
-      if (how !== 'ai') { await data(s => { me.say = s; prog(); }); me.say = ''; prog(); lock = await navigator.wakeLock?.request('screen').catch(() => null); }
-      const one = async () => { while (q.length && go() && bad < 4) { const i = q.shift(), s = performance.now(); try { await readPage(i, how); bad = 0; me.ms += performance.now() - s; me.n++; } catch (e) { bad++; me.err = e.message; if (bad < 4) { q.push(i); await wait(2500); } } prog(); } };
+      if (how !== 'ai') { await data(s => { me.say = s; prog(); }); me.say = ''; prog(); lock = quiet ? null : await navigator.wakeLock?.request('screen').catch(() => null); }
+      const one = async () => { while (q.length && go() && bad < 4) { 
+        // 自動のときは、めくった直後を避けて、読んでいるページの先から読む
+        if (quiet) { while (go() && (C.idle() < 1500 || document.hidden)) await wait(500); if (!go()) break; }
+        const at = Math.max(0, q.findIndex(x => x >= (rd.cur ?? 0))), i = q.splice(how === 'ai' ? 0 : at, 1)[0], s = performance.now(); try { await readPage(i, how); bad = 0; me.ms += performance.now() - s; me.n++; } catch (e) { bad++; me.err = e.message; if (bad < 4) { q.push(i); await wait(2500); } } prog(); } };
       await Promise.all((how === 'ai' ? [1, 2, 3] : [1]).map(one));
     } catch (e) { me.err = e.message; }
-    lock?.release().catch(() => {}); me.on = false; if (C.pdf() === P) { prog(); if (!q.length && bad < 4) toast('本の文字を全部読み取りました'); }
+    lock?.release().catch(() => {}); me.on = false; if (C.pdf() === P) { prog(); if (!q.length && bad < 4 && me.n && !quiet) toast('本の文字を全部読み取りました'); }
+  }
+  // 本を開いている間に、自動で読み取っておく
+  const alive = v => cfg.set('ocrRun', v); addEventListener('pagehide', () => alive(0)); document.addEventListener('visibilitychange', () => alive(!document.hidden && ocr.on && ocr.auto ? 1 : 0));
+  if (cfg.get('ocrRun', 0)) { alive(0); setRs({ auto: false }); setTimeout(() => toast('前回、読み取り中にアプリが止まったようなので、自動の読み取りを切りました'), 1500); }
+  async function auto() {
+    const P = C.pdf(), b = book(), ok = () => C.pdf() === P && book()?.id === b.id; if (!rs().auto || !b) return; await wait(4000); while (ok() && $('dlg').open) await wait(1500); if (!ok() || ocr.on || !rs().auto) return;
+    let n = 0; for (const f of [.2, .4, .6, .8]) n += (await pageText(P, Math.floor((b.pages - 1) * f)).catch(() => '')).length; if (n > 80 || !ok() || (await S.texts(b.id)).size >= b.pages) return;
+    if (!await O.has()) {
+      if (!navigator.onLine || !ok() || $('dlg').open) return;
+      return void (dlg('文字の自動読み取り', '<p>読んでいる間に、本の文字を読み取っておきます。終わったページから、検索やコピーができます。</p><p class="sub">初めの1回だけ、読み取りのデータ（約55MB）を受け取ります。料金はかかりません。Wi-Fiにつないでいるときがおすすめです。</p><div class="acts"><button class="primary" data-k="y">受け取って始める</button><button data-k="l">今はしない</button><button data-k="n">自動では読み取らない</button></div>').onclick = async e => { const k = e.target.dataset.k; if (!k) return; shut(); if (k === 'n') { setRs({ auto: false }); toast('自動の読み取りを切りました'); } if (k === 'y') { toast('読み取りのデータを受け取っています'); try { await O.warm(); } catch (x) { return toast(x.message, 1); } if (ok()) run(); } });
+    }
+    run();
+    function run() { if (ocr.on) return; alive(1); const p = ocrAll('here', true); ocr.auto = true; p.finally(() => alive(0)); }
   }
   function prog() {
     const e = $('sSt'); if (!e || !T) return; const b = book(); if (!b) return; const n = T.map.size, z = b.pages - n, left = ocr.n > 1 ? Math.ceil(ocr.ms / ocr.n * z / 60000) : 0;
@@ -229,9 +245,9 @@ export function menu(C) {
   const ymd = t => t ? new Date(t).toLocaleDateString('sv-SE') : '';
   const META = [['title', 'タイトル'], ['yomi', 'よみ'], ['author', '著者'], ['genre', 'ジャンル'], ['issued', '出版年（月日）'], ['publisher', '出版元'], ['isbn', 'ISBNコード'], ['memo', 'その他']];
   async function info(id) {
-    const b = S.book(id), f = await S.get('files', id), p = C.pace(b), ms = S.marks(id), cv = await S.get('blobs', 'c:' + id), inR = book()?.id === id, d = t => t ? new Date(t).toLocaleString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+    const b = S.book(id), f = await S.get('files', id), tx = (await S.texts(id)).size, p = C.pace(b), ms = S.marks(id), cv = await S.get('blobs', 'c:' + id), inR = book()?.id === id, d = t => t ? new Date(t).toLocaleString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
     const genres = [...new Set(S.books().map(x => x.genre).filter(Boolean))], st = b.status || 'unread';
-    const el = dlg('本の情報', `<div class="inf"><div class="side">${cv ? `<img class="cov" src="${cv}" alt="">` : `<div class="cov none">${esc(b.title)}</div>`}<button data-k="cover">表紙を変える</button><dl><dt>大きさ</dt><dd>${(b.size / 1e6).toFixed(1)} MB</dd><dt>総ページ数</dt><dd>${b.pages}ページ</dd><dt>種類</dt><dd>PDF</dd><dt>追加した日</dt><dd>${d(b.added)}</dd><dt>最後に開いた日</dt><dd>${d(b.last)}</dd>${p.sec ? `<dt>読んだ時間</dt><dd>${C.mins(p.sec)}</dd>` : ''}</dl></div><div class="main">
+    const el = dlg('本の情報', `<div class="inf"><div class="side">${cv ? `<img class="cov" src="${cv}" alt="">` : `<div class="cov none">${esc(b.title)}</div>`}<button data-k="cover">表紙を変える</button><dl><dt>大きさ</dt><dd>${(b.size / 1e6).toFixed(1)} MB</dd><dt>総ページ数</dt><dd>${b.pages}ページ</dd><dt>種類</dt><dd>PDF</dd>${tx ? `<dt>文字の読み取り</dt><dd>${tx >= b.pages ? '全ページ' : `${tx} / ${b.pages}ページ`}</dd>` : ''}<dt>追加した日</dt><dd>${d(b.added)}</dd><dt>最後に開いた日</dt><dd>${d(b.last)}</dd>${p.sec ? `<dt>読んだ時間</dt><dd>${C.mins(p.sec)}</dd>` : ''}</dl></div><div class="main">
     <div class="acts">${inR ? '' : f ? `<button class="primary" data-k="read">${st === 'reading' ? '続きを読む' : st === 'done' ? 'もう一度読む' : '読み始める'}</button>` : '<button class="primary" data-k="file">PDFを入れ直す</button>'}<button data-k="note">読書ノート</button>${ms.length ? `<button data-k="marks">線を引いた所</button>` : ''}${b.url ? '<button data-k="notion">Notionで開く</button>' : ''}</div>
     ${f ? '' : '<p class="sub">PDFはこの端末にありません。同じPDFを選ぶと、前に読んだ所と線がそのまま戻ります。</p>'}
     <h3>ファイル</h3><p class="fn">${esc(b.file)}</p><h3>読書の状態</h3><div class="seg">${[['unread', '未読'], ['reading', `読書中${b.page ? `（${Math.round((b.page + 1) / b.pages * 100)}%）` : ''}`], ['done', '読了']].map(([k, l]) => `<button data-s="${k}" class="${st === k ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -269,12 +285,12 @@ export function menu(C) {
     const r = rs();
     dlg('読書画面の設定', `<h3>指の動き</h3>${sel('edge', '画面の両端を押す', r.edge, [['turn', '進む・戻る'], ['next', 'どちらも進む'], ['menu', 'メニューを出す'], ['none', '何もしない（真ん中と同じ）']])}${sel('dbl', '真ん中を2回押す', r.dbl, [['zoom', '拡大・元に戻す'], ['bm', 'しおり'], ['none', '何もしない']])}${sel('up', '上にはらう', r.up, [['close', '本を閉じる'], ['menu', 'メニューを出す'], ['bm', 'しおり'], ['none', '何もしない']])}${sel('three', '3本指で横にはらう', r.three, [['book', '次・前の本に移る'], ['none', '何もしない']])}<p class="sub">「上にはらう」は、ページを縦に動かす設定の本では使えません。</p>
     <h3>次・前の本への移動</h3>${sel('scope', '移る本', r.scope, [['all', '端末にあるすべての本'], ['reading', '読書中の本だけ'], ['unread', '未読と読書中の本'], ['fav', 'お気に入りだけ']])}${sw('navEnd', '読了ずみの本は、最後まで行ったら次の本を開く', r.navEnd)}
-    <h3>表示の助け</h3>${sw('stat', '読書中のステータスバー', r.stat, '時刻と、読んだ割合を上に出す')}${sw('prog', '読書中のプログレスバー', r.prog, '本の中の位置を下に出す')}${sw('blk', '1回の長さのバー', r.blk, '今回の読書の時間を、左下から伸びる線で出す')}${sw('tools', '本の設定メニュー', r.tools, '上に並ぶ11個のボタン')}${sw('live', 'テキスト認識のボタン', r.live)}${sel('ocr', '「文字で開く」の読み取り方', r.ocr, [['here', 'iPadの中で（無料）'], ['ai', 'AIで（1ページ約0.13円）']])}${sw('bm', 'ページ上にしおりを表示', r.bm)}
+    <h3>表示の助け</h3>${sw('stat', '読書中のステータスバー', r.stat, '時刻と、読んだ割合を上に出す')}${sw('prog', '読書中のプログレスバー', r.prog, '本の中の位置を下に出す')}${sw('blk', '1回の長さのバー', r.blk, '今回の読書の時間を、左下から伸びる線で出す')}${sw('tools', '本の設定メニュー', r.tools, '上に並ぶ11個のボタン')}${sw('live', 'テキスト認識のボタン', r.live)}${sw('auto', '読んでいる間に、文字を自動で読み取る', r.auto, 'iPadの中で行うので無料。電池は少し多く使う')}${sel('ocr', '「文字で開く」の読み取り方', r.ocr, [['here', 'iPadの中で（無料）'], ['ai', 'AIで（1ページ約0.13円）']])}${sw('bm', 'ページ上にしおりを表示', r.bm)}
     <h3>表示のしかた</h3>${sw('shadow', '見開きの影を表示', r.shadow)}${sw('art', '読み始めに表紙を見せる', r.art)}${sw('autoBlank', '見開きの位置を空白ページで自動でそろえる', r.autoBlank, '見開きの絵が途中に入っている本で使う')}
     <h3>1回の長さ</h3><div class="seg">${[5, 10, 15, 25].map(m => `<button data-min="${m}" class="${m === cfg.get('min', 5) ? 'on' : ''}">${m}分</button>`).join('')}</div>
     <h3>キーボード・ページめくりリモコン</h3>${sel('keyLR', '← → キー', r.keyLR, [['look', '押した向きにめくる'], ['fwd', '→ で進む、← で戻る'], ['none', '使わない']])}${sw('keyUD', '↑ ↓ と PageUp・PageDown でめくる', r.keyUD)}${sw('keySp', 'スペースと Enter で進む', r.keySp)}
     <p class="sub">iPadの画面のいちばん下の横棒（ホームインジケーター）は、Webアプリからは隠せません。</p><p class="sub">iPadの中での文字の読み取りには、国立国会図書館の「NDLOCR-Lite」（CC BY 4.0）を改変して使っています。</p>`);
-    $('dBody').onchange = e => { const t = e.target, k = t.dataset.k; if (!k) return; setRs({ [k]: t.type === 'checkbox' ? t.checked : t.value }); apply(); };
+    $('dBody').onchange = e => { const t = e.target, k = t.dataset.k; if (!k) return; setRs({ [k]: t.type === 'checkbox' ? t.checked : t.value }); if (k === 'auto') { if (t.checked) auto(); else if (ocr.auto) ocr.on = false; } apply(); };
     $('dBody').onclick = e => { const m = e.target.dataset.min; if (!m) return; cfg.set('min', +m); e.target.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === e.target)); };
   }
   function apply() { const r = rs(); rd.tap = { edge: r.edge, dbl: r.dbl !== 'none', up: r.up !== 'none', three: r.three !== 'none' }; $('rLive').hidden = !r.live; $('stat').hidden = !r.stat; $('prog').hidden = !r.prog; $('block').hidden = !r.blk; if (!book()) return; look(); tools(); rd.repaint(); bar(); if (rd.shadow !== r.shadow || rd.autoBlank !== r.autoBlank) rd.set(readerOpt(book())); }
@@ -291,5 +307,5 @@ export function menu(C) {
   $('rList').onclick = () => listDlg(); $('rFind').onclick = searchDlg; $('rWeb').onclick = e => web(e.currentTarget); $('rInfo').onclick = () => info(book().id); $('rBm').onclick = toggleBm; $('rPg').onclick = e => pageMenu(e.currentTarget); $('rLive').onclick = liveText; $('rSet').onclick = readSet;
   addEventListener('keydown', e => { if ($('reader').hidden || $('dlg').open || popEl || live || !book() || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) { if (e.key === 'Escape') { unpop(); if (live) endLive(); } return; } const r = rs(), f = book().rtl !== false; let d = 0; if (r.keyLR !== 'none' && /^Arrow(Left|Right)$/.test(e.key)) d = (e.key === 'ArrowRight' ? 1 : -1) * (r.keyLR === 'look' && f ? -1 : 1); if (r.keyUD && /^(ArrowDown|PageDown)$/.test(e.key)) d = 1; if (r.keyUD && /^(ArrowUp|PageUp)$/.test(e.key)) d = -1; if (r.keySp && (e.key === ' ' || e.key === 'Enter') && e.target.tagName !== 'BUTTON') d = 1; if (e.key === 'Escape') return C.ui(); if (d) { e.preventDefault(); rd.step(d); } });
   apply();
-  return { look, dyn, tools, apply, bar, bmBtn, info, unpop, endLive, act, goBook, near, onDouble: p => rs().dbl === 'zoom' ? rd.toggleZoom(p) : act(rs().dbl), onUp: () => act(rs().up), reset() { T = null; ocr.on = false; ocr = { on: false, err: '' }; outOf = null; endLive(); unpop(); } };
+  return { auto, look, dyn, tools, apply, bar, bmBtn, info, unpop, endLive, act, goBook, near, onDouble: p => rs().dbl === 'zoom' ? rd.toggleZoom(p) : act(rs().dbl), onUp: () => act(rs().up), reset() { T = null; ocr.on = false; ocr = { on: false, err: '' }; outOf = null; endLive(); unpop(); } };
 }

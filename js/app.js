@@ -214,7 +214,7 @@ async function openBook(id, auto = false) {
     { const P = pdf; if (!rd.sizes[cur.pages - 1]) rd.scan().then(z => z && P === pdf && S.put('blobs', z, 's:' + id)).catch(() => {}); }
     blockSec = 0; back = null; showBack(); startSes(); rdy = true; $('load').hidden = true; resumed = auto; if (auto) { ui(true); toast('前回の続きを開きました'); } try { wake = await navigator.wakeLock?.request('screen'); } catch {}
     if (rs().art && !auto && cur.page === 0) await splash(id); if (cur?.id !== id) return;
-    if (fresh) guideDlg(true); readMarks();
+    if (fresh) guideDlg(true); readMarks(); M.auto();
   } catch (e) { console.error(e); await leave(); toast('開けませんでした：' + e.message, 1); }
 }
 async function splash(id) { const u = await coverOf(id); if (!u) return; const d = document.createElement('div'); d.id = 'splash'; d.innerHTML = `<img src="${u}" alt="">`; $('reader').append(d); await new Promise(ok => { d.onclick = ok; setTimeout(ok, 1100); }); d.classList.add('off'); setTimeout(() => d.remove(), 350); }
@@ -373,7 +373,7 @@ async function saveNotion(id, to, note, star, date) {
   await S.save('book', id, { noteAt: Date.now() }); return 'Book Listに保存しました';
 }
 
-const M = menu({ from: b => { const s = span(b); return s && !s.only ? s.a : null; }, when: b => { const s = span(b); return s && Log.say(b, s); }, toast, dlg, shut, rd, api, cur: () => cur, setCur: b => { cur = b; }, pdf: () => pdf, head, ui, leave, openBook, swap, jump, guideDlg, marksDlg, noteDlg, toPdf, pace, md, mins, renderShelf, cov, firstPage: async (id, size) => { const p = await openPdf(id, size); try { return await jpeg(p, 0, 420, .8); } finally { p.destroy(); } } });
+const M = menu({ idle: () => Date.now() - lastAct, from: b => { const s = span(b); return s && !s.only ? s.a : null; }, when: b => { const s = span(b); return s && Log.say(b, s); }, toast, dlg, shut, rd, api, cur: () => cur, setCur: b => { cur = b; }, pdf: () => pdf, head, ui, leave, openBook, swap, jump, guideDlg, marksDlg, noteDlg, toPdf, pace, md, mins, renderShelf, cov, firstPage: async (id, size) => { const p = await openPdf(id, size); try { return await jpeg(p, 0, 420, .8); } finally { p.destroy(); } } });
 
 // ── 設定・ログイン ──
 async function settings() {
