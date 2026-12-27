@@ -182,9 +182,15 @@ export class Reader {
     if (best !== this.ui) { this.ui = best; this.report(); }
   }
 
+  // 音読で今読んでいる所。a = [{p,x,y,w,h,on}]
+  setHot(a) { this.hot = a; this.stage.querySelectorAll('.leaf[data-page]').forEach(d => this.heat(d)); }
+  heat(d) {
+    const svg = d.querySelector('svg'); if (!svg || !d._l) return; svg.querySelector('.hot')?.remove(); const a = (this.hot ?? []).filter(k => k.p === d._l.i); if (!a.length) return;
+    const g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'hot'); for (const k of a) { const r = rect(k, d._l.s); r.setAttribute('class', k.on ? 'on' : ''); g.append(r); } svg.prepend(g);
+  }
   repaint() { this.stage.querySelectorAll('.leaf[data-page]').forEach(d => this.paint(d)); }
   paint(d) {
-    const { i, s } = d._l, svg = d.querySelector('svg'); svg.replaceChildren();
+    const { i, s } = d._l, svg = d.querySelector('svg'); svg.replaceChildren(); this.heat(d);
     for (const m of this.marks(i)) {
       const g = document.createElementNS(NS, 'g'); g.dataset.id = m.id; g.setAttribute('class', 'mk' + (m.text ? '' : ' wait'));
       for (const k of m.strokes) g.append(rect(k, s));

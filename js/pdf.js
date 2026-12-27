@@ -59,8 +59,18 @@ export function sharpen(cv) {
   g.putImageData(im, 0, 0); return cv;
 }
 // PDFに入っている文字（自炊ソフトで文字認識ずみのとき）
+// 縦書き用の句読点（︑︒ など）や、部首の字（⼈⼀ など）を、ふつうの文字に直す。文字数は変えない
+const FORM = Object.fromEntries([...'︐︑︒︓︔︕︖︗︘︙︱︳︵︶︷︸︹︺︻︼︽︾︿﹀﹁﹂﹃﹄﹇﹈'].map((c, i) => [c, [...'，、。：；！？〖〗…—＿（）｛｝〔〕【】《》〈〉「」『』［］'][i]]));
+export const plain = s => s.replace(/[\u2e80-\u2fdf\ufe10-\ufe19\ufe30-\ufe48]/g, c => { const n = FORM[c] ?? c.normalize('NFKC'); return n.length === 1 ? n : c; });
 export async function pageText(pdf, i) {
-  const t = await (await pdf.getPage(i + 1)).getTextContent(); return t.items.map(x => (x.str ?? '') + (x.hasEOL ? '\n' : '')).join('').replace(/([^\x00-\x7f])\s*\n\s*(?=[^\x00-\x7f])/g, '$1').trim();   // 日本語の行の折り返しはつなげる
+  const t = await (await pdf.getPage(i + 1)).getTextContent(); return plain(t.items.map(x => (x.str ?? '') + (x.hasEOL ? '\n' : '')).join('').replace(/([^\x00-\x7f])\s*\n\s*(?=[^\x00-\x7f])/g, '$1').trim());   // 日本語の行の折り返しはつなげる
+}
+// 文字入りPDFの、文字のまとまりごとの場所（ページに対する割合）
+export async function textBoxes(pdf, i) {
+  const pg = await pdf.getPage(i + 1), v = pg.getViewport({ scale: 1 }), t = await pg.getTextContent();
+  const o = t.items.filter(x => x.str?.trim()).map(x => { const m = x.transform, V = !!t.styles[x.fontName]?.vertical, z = Math.hypot(m[2], m[3]) || Math.hypot(m[0], m[1]), [a, b] = v.convertToViewportPoint(m[4], m[5]); return V ? { t: plain(x.str), x: (a - z / 2) / v.width, y: b / v.height, w: z / v.width, h: x.height / v.height, v: true } : { t: plain(x.str), x: a / v.width, y: (b - z * .88) / v.height, w: x.width / v.width, h: z * 1.1 / v.height, v: false }; });
+  // 1字ずつ入っているPDFは、次の字がどちらに並ぶかで縦書きか横書きかを決める
+  let d = 0; for (let i = 1; i < o.length; i++) if (o[i].t.length < 2 && o[i - 1].t.length < 2) d += Math.abs(o[i].y - o[i - 1].y) * v.height > Math.abs(o[i].x - o[i - 1].x) * v.width ? 1 : -1; if (d > 0) for (const x of o) if (x.t.length < 2) x.v = true; return o;
 }
 export async function textLayer(pdf, i, box, width, crop) {
   const L = await pdfjs(), page = await pdf.getPage(i + 1), v1 = page.getViewport({ scale: 1 }), c = crop, s = width / (v1.width * (c.r - c.l)), vp = page.getViewport({ scale: s });

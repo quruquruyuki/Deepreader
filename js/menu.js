@@ -1,6 +1,6 @@
 // 読む画面のメニュー一式：本ごとの設定、目次・しおり・線の一覧、検索、文字認識、本の情報、読書画面の設定
 import * as S from './store.js';
-import { jpeg, draw, free, pageText, textLayer } from './pdf.js';
+import { jpeg, draw, free, pageText, textLayer, textBoxes } from './pdf.js';
 import * as O from './ocr.js';
 const $ = id => document.getElementById(id), cfg = S.cfg;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -25,7 +25,7 @@ export const ic = (n, fill) => `<svg class="ic" viewBox="0 0 24 24" fill="${fill
 
 // ── 設定の初期値 ──
 const V = { gap: 0, fit: 'all', margin: 0, cover: true, axis: 'x', fx: 'scroll', bg: 'white', draw: 'pdf', f: {}, con: 1.2, bri: 1 };
-const RS = { edge: 'turn', dbl: 'zoom', up: 'close', three: 'book', scope: 'all', navEnd: false, stat: false, prog: false, tools: true, live: true, bm: true, shadow: false, art: true, ocr: 'here', blk: true, auto: true, autoBlank: false, keyLR: 'look', keyUD: true, keySp: true };
+const RS = { edge: 'turn', dbl: 'zoom', up: 'close', three: 'book', scope: 'all', navEnd: false, stat: false, prog: false, tools: true, live: true, bm: true, shadow: false, art: true, ocr: 'here', blk: true, auto: true, copy: true, autoBlank: false, keyLR: 'look', keyUD: true, keySp: true };
 export const rs = () => ({ ...RS, ...cfg.get('rs', {}) });
 const setRs = p => cfg.set('rs', { ...cfg.get('rs', {}), ...p });
 export const vs = b => ({ ...V, ...cfg.get('def', {}), ...(b.v ?? {}) });
@@ -206,8 +206,10 @@ export function menu(C) {
   }
   async function liveText() {
     if (live) return endLive(); const P = C.pdf(), id = book().id, st = $('stage').getBoundingClientRect(), w = document.createElement('div'), scan = []; w.id = 'live'; live = w; $('reader').append(w); $('rLive').setAttribute('aria-pressed', true);
-    for (const d of rd.leaves()) {
-      const r = d.getBoundingClientRect(); if (r.right < st.left || r.left > st.right || r.bottom < st.top || r.top > st.bottom) continue; const q = document.createElement('div'), i = d._l.i, c = d._l.c ?? { l: 0, t: 0, r: 1, b: 1 }; q.className = 'lp'; q.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`; w.append(q);
+    // 下の帯に隠れないよう、見えているページ全体を帯の上に収める
+    const D = rd.leaves().map(d => ({ d, r: d.getBoundingClientRect() })).filter(({ r }) => !(r.right < st.left + 2 || r.left > st.right - 2 || r.bottom < st.top || r.top > st.bottom)), U = D.reduce((a, { r }) => ({ l: Math.min(a.l, r.left), t: Math.min(a.t, r.top), r: Math.max(a.r, r.right), b: Math.max(a.b, r.bottom) }), { l: 1e9, t: 1e9, r: -1e9, b: -1e9 }), hb = innerWidth < 600 ? 122 : 78, top = 26, f = Math.min(1, (innerHeight - hb - top - 6) / (U.b - U.t), innerWidth / (U.r - U.l)), ox = (innerWidth - (U.r - U.l) * f) / 2, oy = top + Math.max(0, (innerHeight - hb - top - 6 - (U.b - U.t) * f) / 2);
+    for (const { d, r: r0 } of D) {
+      const r = { left: ox + (r0.left - U.l) * f, top: oy + (r0.top - U.t) * f, width: r0.width * f, height: r0.height * f }, q = document.createElement('div'), i = d._l.i, c = d._l.c ?? { l: 0, t: 0, r: 1, b: 1 }; q.className = 'lp'; q.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`; w.append(q);
       const s = await pageText(P, i).catch(() => ''); if (live !== w) return;
       const cv = await draw(P, i, r.width * 2, d._l.c), im = new Image(); im.src = cv.toDataURL('image/jpeg', .9); im.alt = 'ページの画像'; im.draggable = false; free(cv); if (live !== w) return; q.append(im);
       if (s.length > 5) { q.classList.add('own'); await textLayer(P, i, q, r.width, c).catch(e => console.warn(e)); continue; }
@@ -287,7 +289,7 @@ export function menu(C) {
     const r = rs();
     dlg('読書画面の設定', `<h3>指の動き</h3>${sel('edge', '画面の両端を押す', r.edge, [['turn', '進む・戻る'], ['next', 'どちらも進む'], ['menu', 'メニューを出す'], ['none', '何もしない（真ん中と同じ）']])}${sel('dbl', '真ん中を2回押す', r.dbl, [['zoom', '拡大・元に戻す'], ['bm', 'しおり'], ['none', '何もしない']])}${sel('up', '上にはらう', r.up, [['close', '本を閉じる'], ['menu', 'メニューを出す'], ['bm', 'しおり'], ['none', '何もしない']])}${sel('three', '3本指で横にはらう', r.three, [['book', '次・前の本に移る'], ['none', '何もしない']])}<p class="sub">「上にはらう」は、ページを縦に動かす設定の本では使えません。</p>
     <h3>次・前の本への移動</h3>${sel('scope', '移る本', r.scope, [['all', '端末にあるすべての本'], ['reading', '読書中の本だけ'], ['unread', '未読と読書中の本'], ['fav', 'お気に入りだけ']])}${sw('navEnd', '読了ずみの本は、最後まで行ったら次の本を開く', r.navEnd)}
-    <h3>表示の助け</h3>${sw('stat', '読書中のステータスバー', r.stat, '時刻と、読んだ割合を上に出す')}${sw('prog', '読書中のプログレスバー', r.prog, '本の中の位置を下に出す')}${sw('blk', '1回の長さのバー', r.blk, '今回の読書の時間を、左下から伸びる線で出す')}${sw('tools', '本の設定メニュー', r.tools, '上に並ぶ11個のボタン')}${sw('live', 'テキスト認識のボタン', r.live)}${sw('auto', '読んでいる間に、文字を自動で読み取る', r.auto, 'iPadの中で行うので無料。電池は少し多く使う')}${sel('ocr', '「文字で開く」の読み取り方', r.ocr, [['here', 'iPadの中で（無料）'], ['ai', 'AIで（1ページ約0.13円）']])}${sw('bm', 'ページ上にしおりを表示', r.bm)}
+    <h3>表示の助け</h3>${sw('stat', '読書中のステータスバー', r.stat, '時刻と、読んだ割合を上に出す')}${sw('prog', '読書中のプログレスバー', r.prog, '本の中の位置を下に出す')}${sw('blk', '1回の長さのバー', r.blk, '今回の読書の時間を、左下から伸びる線で出す')}${sw('tools', '本の設定メニュー', r.tools, '上に並ぶ11個のボタン')}${sw('live', 'テキスト認識のボタン', r.live)}${sw('copy', '線を引いたら、その文をコピーする', r.copy)}${sw('auto', '読んでいる間に、文字を自動で読み取る', r.auto, 'iPadの中で行うので無料。電池は少し多く使う')}${sel('ocr', '「文字で開く」の読み取り方', r.ocr, [['here', 'iPadの中で（無料）'], ['ai', 'AIで（1ページ約0.13円）']])}${sw('bm', 'ページ上にしおりを表示', r.bm)}
     <h3>表示のしかた</h3>${sw('shadow', '見開きの影を表示', r.shadow)}${sw('art', '読み始めに表紙を見せる', r.art)}${sw('autoBlank', '見開きの位置を空白ページで自動でそろえる', r.autoBlank, '見開きの絵が途中に入っている本で使う')}
     <h3>1回の長さ</h3><div class="seg">${[5, 10, 15, 25].map(m => `<button data-min="${m}" class="${m === cfg.get('min', 5) ? 'on' : ''}">${m}分</button>`).join('')}</div>
     <h3>キーボード・ページめくりリモコン</h3>${sel('keyLR', '← → キー', r.keyLR, [['look', '押した向きにめくる'], ['fwd', '→ で進む、← で戻る'], ['none', '使わない']])}${sw('keyUD', '↑ ↓ と PageUp・PageDown でめくる', r.keyUD)}${sw('keySp', 'スペースと Enter で進む', r.keySp)}
@@ -313,5 +315,9 @@ export function menu(C) {
   async function need(i, say) {
     const P = C.pdf(), id = book().id, own = await pageText(P, i).catch(() => ''); if (own.length > 5) return { p: i, text: own }; let t = (T?.id === id ? T.map : await S.texts(id)).get(i); if (t == null) t = await readPage(i, 'here', say); return { p: i, text: t, lines: await S.getLines(id, i) };
   }
-  return { need, toc, auto, look, dyn, tools, apply, bar, bmBtn, info, unpop, endLive, act, goBook, near, onDouble: p => rs().dbl === 'zoom' ? rd.toggleZoom(p) : act(rs().dbl), onUp: () => act(rs().up), reset() { T = null; ocr.on = false; ocr = { on: false, err: '' }; outOf = null; endLive(); unpop(); } };
+  // 読み取りずみの文字と場所だけを返す（新しく読み取りはしない）
+  async function peek(i) {
+    const P = C.pdf(), id = book().id, own = await pageText(P, i).catch(() => ''); if (own.length > 5) return { p: i, text: own, boxes: await textBoxes(P, i).catch(() => null) }; const t = (T?.id === id ? T.map.get(i) : null) ?? await S.get('blobs', `t:${id}:${i}`); return t == null ? null : { p: i, text: t, lines: await S.getLines(id, i) };
+  }
+  return { peek, need, toc, auto, look, dyn, tools, apply, bar, bmBtn, info, unpop, endLive, act, goBook, near, onDouble: p => rs().dbl === 'zoom' ? rd.toggleZoom(p) : act(rs().dbl), onUp: () => act(rs().up), reset() { T = null; ocr.on = false; ocr = { on: false, err: '' }; outOf = null; endLive(); unpop(); } };
 }

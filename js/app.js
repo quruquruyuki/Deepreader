@@ -8,6 +8,7 @@ const sb = supabase.createClient(SB, 'sb_publishable_5KRsDfHG07lsUL7uUr6zpQ_2ehu
 import { log, span } from './log.js';
 import * as O from './ocr.js';
 import { ear } from './ear.js';
+import { pick, touch, unite, glue } from './pick.js';
 const $ = id => document.getElementById(id), cfg = S.cfg;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const toast = (m, bad) => window.Motion?.toast ? Motion.toast(m, { type: bad ? 'error' : 'ok' }) : console.log(m);
@@ -195,13 +196,13 @@ $('file').onchange = async e => {
 let cur, pdf, ses, rdy = false, blockSec = 0, lastAct = 0, wake;
 const rd = new Reader($('stage'), {
   onPage(a, z) {
-    if (!cur) return; lastAct = Date.now(); M.endLive(); const from = cur.page; cur = S.book(cur.id);
+    if (!cur) return; lastAct = Date.now(); M.endLive(); if (rdy) barOff(); const from = cur.page; cur = S.book(cur.id);
     if (rdy && resumed && from !== a) { resumed = false; ui(false); }
     if (rdy) { if (ses) { const o = ses; ses.to = z; setTimeout(() => { if (ses === o && rd.pdf && rd.cur === a) { o.seen.add(a); o.seen.add(z); } }, 2000); } if (from !== a) { S.save('book', cur.id, { page: z, status: cur.status === 'done' ? 'done' : 'reading', last: Date.now(), started: cur.started || Date.now() }); cur = S.book(cur.id); } }
-    $('rRange').value = a; pos(a, z); M.bmBtn(); M.bar(); M.dyn();
-    if (rdy && blockSec >= blockMin() * 60 && z > from) breakCard();
+    $('rRange').value = a; pos(a, z); M.bmBtn(); M.bar(); M.dyn(); Ear.turned(a, z);
+    if (rdy && blockSec >= blockMin() * 60 && z > from && !Ear.playing()) breakCard();
   },
-  onTap: () => ui(), onEnd: () => finishCard(), onStroke: addStroke, onMark: id => markDlg(id),
+  onTap: () => barId ? barOff() : ui(), onEnd: () => finishCard(), onStroke: addStroke, onMark: id => markBar(id, '', true),
   onDouble: p => M.onDouble(p), onUp: () => M.onUp(), onThree: d => M.goBook(d), onDraw: () => M.dyn(),
 });
 rd.marks = i => cur ? S.marks(cur.id).filter(m => m.page === i) : [];
@@ -221,12 +222,12 @@ async function openBook(id, auto = false) {
     { const P = pdf; if (!rd.sizes[cur.pages - 1]) rd.scan().then(z => z && P === pdf && S.put('blobs', z, 's:' + id)).catch(() => {}); }
     blockSec = 0; back = null; showBack(); startSes(); rdy = true; $('load').hidden = true; resumed = auto; if (auto) { ui(true); toast('前回の続きを開きました'); } try { wake = await navigator.wakeLock?.request('screen'); } catch {}
     if (rs().art && !auto && cur.page === 0) await splash(id); if (cur?.id !== id) return;
-    if (fresh) guideDlg(true); readMarks(); M.auto();
+    if (fresh) guideDlg(true); readMarks(); M.auto(); Ear.show();
   } catch (e) { console.error(e); await leave(); toast('開けませんでした：' + e.message, 1); }
 }
 async function splash(id) { const u = await coverOf(id); if (!u) return; const d = document.createElement('div'); d.id = 'splash'; d.innerHTML = `<img src="${u}" alt="">`; $('reader').append(d); await new Promise(ok => { d.onclick = ok; setTimeout(ok, 1100); }); d.classList.add('off'); setTimeout(() => d.remove(), 350); }
-async function swap(id) { saveSes(); ses = null; rdy = false; rd.close(); pdf = null; await openBook(id); }
-async function leave() { saveSes(); ses = null; rdy = false; M.reset(); rd.close(); pdf = null; cur = null; cfg.set('last', null); wake?.release?.().catch(() => {}); shut(); show('shelf'); await renderShelf(); sync(); }
+async function swap(id) { Ear.close(); saveSes(); ses = null; rdy = false; rd.close(); pdf = null; await openBook(id); }
+async function leave() { barOff(); Ear.close(); saveSes(); ses = null; rdy = false; M.reset(); rd.close(); pdf = null; cur = null; cfg.set('last', null); wake?.release?.().catch(() => {}); shut(); show('shelf'); await renderShelf(); sync(); }
 function startSes() { ses = { id: S.newId(), book: cur.id, start: Date.now(), sec: 0, from: rd.cur, to: rd.last, seen: new Set() }; lastAct = Date.now(); }
 function saveSes() { if (!ses || ses.sec < 15) return; const { id, seen, ...r } = ses; S.save('session', id, { ...r, end: Date.now(), pages: seen.size }); }
 setInterval(() => {
@@ -292,11 +293,36 @@ function guideDlg(auto) {
 // ── 線 ──
 let lastMark;
 async function addStroke(page, k) {
-  lastAct = Date.now(); let m = lastMark && Date.now() - lastMark.t < 4000 && S.items.get(lastMark.id)?.data;
-  if (m && !m.deleted && !m.text && m.page === page && m.book === cur.id) { lastMark.t = Date.now(); await S.save('mark', lastMark.id, { strokes: [...m.strokes, k] }); }
-  else { lastMark = { id: S.newId(), t: Date.now() }; await S.save('mark', lastMark.id, { book: cur.id, page, strokes: [k], at: Date.now(), text: '' }); }
-  rd.repaint(); const id = lastMark.id, P = pdf; clearTimeout(addStroke['t' + id]);
-  addStroke['t' + id] = setTimeout(async () => { const d = S.items.get(id)?.data; if (!d || d.deleted) return; try { if (P === pdf) await S.put('blobs', await cropMark(P, d.page, d.strokes), 'm:' + id); } catch (e) { console.warn(e); } readMarks(); }, 4200);
+  lastAct = Date.now(); const P = pdf, bk = cur.id;
+  // コピーは指を離した瞬間に始めないとiPadに断られるので、文字は後から渡す
+  let give; const text = new Promise(ok => { give = ok; }); if (rs().copy) clip(text);
+  const L = await M.peek(page).then(p => p?.lines ?? p?.boxes).catch(() => null); let g = pick(L, k); if (g) k = g.k;
+  const mine = () => S.marks(bk).filter(m => m.page === page && m.strokes?.length), hit = g && mine().find(m => m.strokes.some(q => touch(q, k) === 2)), near = lastMark && Date.now() - lastMark.t < 4000 && mine().find(m => m.id === lastMark.id && !m.memo && (g ? m.strokes.some(q => touch(q, k)) : !m.text)); let m = hit || near, st = [k];
+  if (hit) { st = hit.strokes.filter(q => touch(q, k) !== 2); let u = k; for (const q of hit.strokes) if (touch(q, k) === 2) u = unite(u, q); st.push(pick(L, u)?.k ?? u); } else if (near) st = [...near.strokes, k];
+  const V = k.o === 'v'; if (g) st.sort((a, b) => V ? (Math.abs(a.x - b.x) > a.w * .5 ? b.x - a.x : a.y - b.y) : (Math.abs(a.y - b.y) > a.h * .5 ? a.y - b.y : a.x - b.x));
+  const t = g ? glue(st.map(q => pick(L, q)?.text)) : ''; give(t); const id = m?.id ?? S.newId(); lastMark = { id, t: Date.now() };
+  await S.save('mark', id, m ? { strokes: st, ...(t ? { text: t } : {}) } : { book: bk, page, strokes: st, at: Date.now(), text: t }); rd.repaint(); markBar(id, t && rs().copy ? 'コピーしました' : ''); if (t) return;
+  clearTimeout(addStroke['t' + id]);
+  addStroke['t' + id] = setTimeout(async () => {
+    const d = S.items.get(id)?.data; if (!d || d.deleted || d.text) return;
+    // まだ読み取っていないページは、iPadの中で読み取ってから取り出す。だめならAIに読んでもらう
+    try { if (P === pdf && await O.has()) { const p = await M.need(page), q = d.strokes.map(z => pick(p.lines, z)); if (q.some(Boolean)) { await S.save('mark', id, { text: glue(q.map(z => z?.text)), strokes: d.strokes.map((z, i) => q[i]?.k ?? z) }); rd.pdf && rd.repaint(); if (barId === id) markBar(id); return; } } } catch (e) { console.warn(e); }
+    try { if (P === pdf) await S.put('blobs', await cropMark(P, d.page, d.strokes), 'm:' + id); } catch (e) { console.warn(e); } readMarks();
+  }, 4200);
+}
+async function clip(t) {
+  try { if (typeof t !== 'string' && window.ClipboardItem) await navigator.clipboard.write([new ClipboardItem({ 'text/plain': t.then(x => { if (!x) throw new Error('文字なし'); return new Blob([x], { type: 'text/plain' }); }) })]); else { const x = await t; if (x) await navigator.clipboard.writeText(x); else return false; } return true; } catch (e) { console.warn('copy', e); return false; }
+}
+// 線を引いたあと・線を押したときに出る帯：コピー、メモ、消す
+let barId = null, barT;
+const barOff = () => { clearTimeout(barT); barId = null; $('mkb').hidden = true; };
+function markBar(id, note, stay) {
+  const m = S.items.get(id)?.data; if (!m || m.deleted) return barOff(); barId = id; clearTimeout(barT); const e = $('mkb'); e.hidden = false;
+  e.innerHTML = `<p>${note ? `<b>${note}</b>` : ''}${m.text ? esc(m.text) : '文字を読んでいます…'}</p><button data-k="copy" ${m.text ? '' : 'disabled'}>コピー</button><button data-k="memo">メモ</button><button class="danger" data-k="del">消す</button>`; if (!stay) barT = setTimeout(barOff, 6000);
+  e.onclick = async x => {
+    const k = x.target.dataset.k; if (!k) return; if (k === 'copy') { const ok = await clip(S.items.get(id).data.text); return markBar(id, ok ? 'コピーしました' : 'コピーできませんでした'); } if (k === 'memo') { barOff(); return markDlg(id); }
+    if (k === 'del') { await S.save('mark', id, { deleted: true }); if (lastMark?.id === id) lastMark = null; rd.repaint(); clearTimeout(barT); e.innerHTML = '<p>線を消しました</p><button data-k="undo">元に戻す</button>'; barT = setTimeout(barOff, 5000); } if (k === 'undo') { await S.save('mark', id, { deleted: false }); rd.repaint(); markBar(id); }
+  };
 }
 let reading = false; const failed = new Map();
 async function readMarks() {
@@ -323,7 +349,7 @@ function markDlg(id) {
 }
 function marksDlg(id) {
   const b = S.book(id), ms = S.marks(id); readMarks();
-  dlg('線を引いた所', ms.length ? ms.map(m => `<div class="mi"><p>${m.text ? esc(m.text) : failed.has(m.id) ? '（文字を読めませんでした）' : '（文字にしています）'}</p>${m.memo ? `<p class="memo">${esc(m.memo)}</p>` : ''}<div class="row"><span>${label(b, m.page)}ページ</span>${cur ? `<button class="link" data-p="${m.page}">ページを開く</button>` : ''}<button class="link" data-m="${m.id}">直す・メモ</button></div></div>`).join('') + '<div class="acts"><button data-n>読書ノートを作る</button></div>' : '<p>まだ線がありません。Apple Pencilで文字をなぞると、そのまま線になります。指で引くときは、下の「指で線を引く」を押してください。</p>').onclick = e => { const t = e.target.dataset; if (t.p) { shut(); jump(+t.p); } if (t.m) markDlg(t.m); if ('n' in t) noteDlg(id); };
+  dlg('線を引いた所', ms.length ? ms.map(m => `<div class="mi"><p>${m.text ? esc(m.text) : failed.has(m.id) ? '（文字を読めませんでした）' : '（文字にしています）'}</p>${m.memo ? `<p class="memo">${esc(m.memo)}</p>` : ''}<div class="row"><span>${label(b, m.page)}ページ</span>${cur ? `<button class="link" data-p="${m.page}">ページを開く</button>` : ''}${m.text ? `<button class="link" data-c="${m.id}">コピー</button>` : ''}<button class="link" data-m="${m.id}">直す・メモ・消す</button></div></div>`).join('') + '<div class="acts"><button data-ca>全部コピー</button><button data-n>読書ノートを作る</button></div>' : '<p>まだ線がありません。Apple Pencilで文字をなぞると、そのまま線になります。指で引くときは、下の「指で線を引く」を押してください。</p>').onclick = e => { const t = e.target.dataset; if (t.p) { shut(); jump(+t.p); } if (t.m) markDlg(t.m); if ('n' in t) noteDlg(id); if (t.c || 'ca' in t) { const a = S.marks(id).filter(m => m.text && (!t.c || m.id === t.c)); clip(t.c ? a[0]?.text ?? '' : a.map(m => `${m.text}（${label(b, m.page)}ページ）${m.memo ? '\n　' + m.memo : ''}`).join('\n\n')).then(ok => toast(ok ? (t.c ? 'コピーしました' : `${a.length}件コピーしました`) : 'コピーできませんでした', !ok)); } };
 }
 
 // ── 読書ノート → Book List ──
@@ -381,7 +407,8 @@ async function saveNotion(id, to, note, star, date) {
 }
 
 const M = menu({ idle: () => Date.now() - lastAct, from: b => { const s = span(b); return s && !s.only ? s.a : null; }, when: b => { const s = span(b); return s && Log.say(b, s); }, toast, dlg, shut, rd, api, cur: () => cur, setCur: b => { cur = b; }, pdf: () => pdf, head, ui, leave, openBook, swap, jump, guideDlg, marksDlg, noteDlg, toPdf, pace, md, mins, renderShelf, cov, firstPage: async (id, size) => { const p = await openPdf(id, size); try { return await jpeg(p, 0, 420, .8); } finally { p.destroy(); } } });
-const Ear = ear({ $, esc, toast, dlg, shut, cfg, api, mins, ic, sb, SB, spend, sync, rd, book: () => cur, pdf: () => pdf, cover: id => cov.get(id), toc: () => M.toc(), need: (i, f) => M.need(i, f) });
+const Ear = ear({ $, esc, toast, dlg, shut, cfg, api, mins, ic, sb, SB, spend, sync, rd, book: () => cur, pdf: () => pdf, cover: id => cov.get(id), toc: () => M.toc(), need: (i, f) => M.need(i, f), peek: i => M.peek(i), ui: v => ui(v), reading: () => !$('reader').hidden && rdy, touch: () => { lastAct = Date.now(); } });
+$('rRead').onclick = () => Ear.read();
 $('rEar').onclick = () => Ear.makeDlg();
 
 // ── 設定・ログイン ──
