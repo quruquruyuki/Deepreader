@@ -7,7 +7,7 @@
 - 関数 `deepbook-text`：ページの画像を文字にする（検索・コピー用、モデルは `ocr_model`）。読み取った文字は端末の中だけ
 - `js/ocr*.js`・`ocr/`：本を開いている間に自動で読み取る（設定 auto）。端末の中だけの文字認識（無料、初回だけ約55MB）。詳しくは `ocr/README.md`。読み取った文字は `t:本:ページ`、行の場所は `l:本:ページ` に保存
 - `js/reader.js`＝ページ移動・見開き・拡大・線、`js/menu.js`＝メニュー一式（本ごとの設定は book.v、画面の設定は localStorage `db_rs`）
-- 保存：PDFは端末の中だけ（IndexedDB）。読んだ所・線・記録は `dp_items`（1件1行のJSON、新しいほうが勝つ）
+- 保存：PDFは端末の中だけ（IndexedDB）。読んだ所・線・記録は `dp_items`（1件1行のJSON、新しいほうが勝つ）。設定の「キャッシュを消す」は、読み取った文字（blobs の t: と l:）とOCR本体（Cache `ocr-model-1`）だけを消す
 - 名前：最初は Deepbook だった。関数名 `deepbook`、設定の app 名、端末内の保存名（IndexedDB `deepbook`、localStorage `db_`）は、記録を守るため元のまま
 - シークレット：ALLOWED_EMAIL / ANTHROPIC_API_KEY / NOTION_API_KEY
 - モデル：`app_settings`（app = deepbook）の `guide_model`（目次）/ `read_model`（線の文字）/ `note_model`（ノート）

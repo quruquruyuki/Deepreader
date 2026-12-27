@@ -4,6 +4,10 @@ import { join } from './ocr-core.js';
 const FILES = ['chars.json', 'ort.wasm', 'det.onnx', 'r30.onnx'];
 let w, n = 0, idle, tail = Promise.resolve(); const wait = new Map(); let onDl = null;
 export async function has() { try { const c = await caches.open('ocr-model-1'); for (const f of FILES) if (!await c.match(new URL('../ocr/' + f, import.meta.url).href)) return false; return true; } catch { return false; } }
+// 読み取りの道具（モデルなど）の大きさと、消すとき
+export async function toolSize() { try { if (!await caches.has('ocr-model-1')) return 0; const c = await caches.open('ocr-model-1'); let n = 0; for (const r of await c.matchAll()) n += (await r.blob()).size; return n; } catch { return 0; } }
+export async function drop() { clearTimeout(idle); stop('読み取りを止めました'); await caches.delete('ocr-model-1'); }
+export const halt = () => { clearTimeout(idle); stop('読み取りを止めました'); };
 function stop(msg) { w?.terminate(); w = null; for (const x of wait.values()) x.ng(new Error(msg)); wait.clear(); }
 function send(m, tr, tick) {
   clearTimeout(idle);

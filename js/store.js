@@ -114,4 +114,11 @@ export async function texts(id) {
   await new Promise((ok, ng) => { const q = d.transaction('blobs').objectStore('blobs').openCursor(r); q.onsuccess = () => { const c = q.result; if (!c) return ok(); m.set(+c.key.split(':')[2], c.value); c.continue(); }; q.onerror = () => ng(q.error); });
   return m;
 }
+// 読み取った文字の大きさ。ai = 場所の記録がない＝AIで読んだページ
+export async function textSize() {
+  const d = await open(), n = s => { let b = 0; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); b += c < 128 ? 1 : c < 2048 ? 2 : 3; } return b; }, o = { bytes: 0, pages: 0, ai: 0, books: new Set() }, lines = new Set(), t = [];
+  await new Promise((ok, ng) => { const q = d.transaction('blobs').objectStore('blobs').openCursor(IDBKeyRange.bound('l:', 't:\uffff')); q.onsuccess = () => { const c = q.result; if (!c) return ok(); const k = c.key; if (k.startsWith('l:')) { lines.add(k.slice(2)); o.bytes += n(JSON.stringify(c.value)); } else if (k.startsWith('t:')) { t.push(k.slice(2)); o.bytes += n(c.value); } c.continue(); }; q.onerror = () => ng(q.error); });
+  for (const k of t) { o.pages++; o.books.add(k.split(':')[0]); if (!lines.has(k)) o.ai++; } o.books = o.books.size; return o;
+}
+export const dropAllTexts = async () => { for (const k of 'tl') await del('blobs', IDBKeyRange.bound(`${k}:`, `${k}:\uffff`)); };
 export const dropTexts = async id => { for (const k of 'tl') await del('blobs', IDBKeyRange.bound(`${k}:${id}:`, `${k}:${id}:\uffff`)); };
