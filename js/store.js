@@ -104,3 +104,12 @@ export const cfg = {
   get(k, d) { try { return JSON.parse(localStorage.getItem('db_' + k)) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem('db_' + k, JSON.stringify(v)); } catch {} },
 };
+
+// ページの文字（検索・コピー用。この端末の中だけ） キーは t:本のid:ページ
+export const saveText = (id, i, t) => put('blobs', t, `t:${id}:${i}`);
+export async function texts(id) {
+  const r = IDBKeyRange.bound(`t:${id}:`, `t:${id}:\uffff`), d = await open(); const m = new Map();
+  await new Promise((ok, ng) => { const q = d.transaction('blobs').objectStore('blobs').openCursor(r); q.onsuccess = () => { const c = q.result; if (!c) return ok(); m.set(+c.key.split(':')[2], c.value); c.continue(); }; q.onerror = () => ng(q.error); });
+  return m;
+}
+export const dropTexts = id => del('blobs', IDBKeyRange.bound(`t:${id}:`, `t:${id}:\uffff`));

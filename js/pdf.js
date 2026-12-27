@@ -50,3 +50,20 @@ export async function findCrop(pdf) {
   const m = .015, o = { l: Math.min(.25, Math.max(0, box.l - m)), t: Math.min(.25, Math.max(0, box.t - m)), r: Math.max(.75, Math.min(1, box.r + m)), b: Math.max(.75, Math.min(1, box.b + m)) };
   return (o.r - o.l) * (o.b - o.t) > .95 ? null : o;
 }
+
+// 輪郭をくっきりさせる
+export function sharpen(cv) {
+  const w = cv.width, h = cv.height, g = cv.getContext('2d'), im = g.getImageData(0, 0, w, h), d = im.data, L = new Uint8Array(w * h);
+  for (let i = 0, j = 0; j < L.length; i += 4, j++) L[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+  for (let y = 1; y < h - 1; y++) for (let x = 1, j = y * w + 1; x < w - 1; x++, j++) { const e = (4 * L[j] - L[j - 1] - L[j + 1] - L[j - w] - L[j + w]) * .55; if (e > 2 || e < -2) { const i = j * 4; d[i] += e; d[i + 1] += e; d[i + 2] += e; } }
+  g.putImageData(im, 0, 0); return cv;
+}
+// PDFに入っている文字（自炊ソフトで文字認識ずみのとき）
+export async function pageText(pdf, i) {
+  const t = await (await pdf.getPage(i + 1)).getTextContent(); return t.items.map(x => (x.str ?? '') + (x.hasEOL ? '\n' : '')).join('').replace(/([^\x00-\x7f])\s*\n\s*(?=[^\x00-\x7f])/g, '$1').trim();   // 日本語の行の折り返しはつなげる
+}
+export async function textLayer(pdf, i, box, width, crop) {
+  const L = await pdfjs(), page = await pdf.getPage(i + 1), v1 = page.getViewport({ scale: 1 }), c = crop, s = width / (v1.width * (c.r - c.l)), vp = page.getViewport({ scale: s });
+  const d = document.createElement('div'); d.className = 'textLayer'; d.style.cssText = `position:absolute;left:${-v1.width * c.l * s}px;top:${-v1.height * c.t * s}px;width:${vp.width}px;height:${vp.height}px;--scale-factor:${s}`;
+  box.append(d); await new L.TextLayer({ textContentSource: page.streamTextContent(), container: d, viewport: vp }).render(); return d;
+}

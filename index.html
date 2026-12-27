@@ -45,6 +45,7 @@
     <div id="imp" class="imp" hidden></div>
     <div id="hero"></div>
     <div id="week"></div>
+    <div id="filt" hidden><input id="fq" type="search" placeholder="書名・著者で探す" aria-label="書名・著者で探す"><div id="chips"></div></div>
     <div id="lists"></div>
   </main>
   <input type="file" id="file" accept="application/pdf,.pdf" multiple hidden>
@@ -52,16 +53,18 @@
 
 <section id="reader" data-m-off hidden>
   <div id="stage"></div>
+  <div id="stat" hidden></div>
+  <div id="prog" hidden><i></i></div>
   <div id="block"><i></i></div>
   <div id="top" class="chrome">
-    <button id="rBack">本棚</button>
-    <div class="ttl"><b id="rTitle"></b><span id="rQ"></span></div>
-    <button id="rGuide">案内</button><button id="rMarks">線</button><button id="rSet">表示</button>
+    <div class="bar"><button id="rBack"></button><button id="rList"></button><div class="ttl"><b id="rTitle"></b><span id="rQ"></span></div><button id="rFind"></button><button id="rWeb"></button><button id="rInfo"></button></div>
+    <div id="tools"></div>
   </div>
   <div id="bottom" class="chrome">
-    <div class="row"><span id="rPos"></span><span id="rEta"></span></div>
-    <input type="range" id="rRange" min="0" step="1" aria-label="ページ">
-    <div class="row"><button id="rRet" hidden></button><button id="rThumb">ページ一覧</button><button id="rPen" aria-pressed="false">指で線を引く</button><button id="rDone">読み終えた</button></div>
+    <div class="row fl"><button id="rGuide"></button><button id="rPen" aria-pressed="false"></button><span class="sp"></span><button id="rBm"></button><button id="rPg"></button><span class="sp"></span><button id="rLive"></button></div>
+    <div class="row"><span id="rPos"></span><button id="rRet" class="link" hidden></button><span id="rEta"></span></div>
+    <div class="row nav"><button id="rThumb"></button><button id="rL" aria-label="左の章へ"></button><input type="range" id="rRange" min="0" step="1" aria-label="ページ"><button id="rR" aria-label="右の章へ"></button><button id="rSet"></button></div>
+    <div class="row"><span class="sp"></span><button id="rDone">読み終えた</button></div>
   </div>
   <div id="load">開いています…</div>
 </section>

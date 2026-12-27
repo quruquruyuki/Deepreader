@@ -1,84 +1,188 @@
-// 読む画面：ページ送り（右から左／左から右）、見開き、拡大、線を引く
-import { draw, free } from './pdf.js';
+// 読む画面：見開きの組み方、ページ移動（6種類）、表示サイズ、拡大、線を引く
+import { draw, free, sharpen } from './pdf.js';
 const NS = 'http://www.w3.org/2000/svg';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const FULL = { l: 0, t: 0, r: 1, b: 1 };
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export class Reader {
-  // cb: onPage(from,to) / onTap() / onStroke(page,stroke) / onMark(id) / onEnd()
+  // cb: onPage(from,to) onTap() onEnd() onStroke(page,stroke) onMark(id) onEdge() onDouble(zoom) onUp() onThree(dir) onDraw(el)
   constructor(stage, cb) {
-    this.stage = stage; this.cb = cb; this.pdf = null; this.cache = new Map(); this.sizes = new Map();
-    this.zoom = 1; this.pan = { x: 0, y: 0 }; this.drawing = false; this.marks = () => []; this.seq = 0;
+    this.stage = stage; this.cb = cb; this.pdf = null; this.cache = new Map(); this.els = new Map(); this.drawing = false; this.marks = () => []; this.booked = () => false; this.gen = 0;
+    this.tap = { edge: 'turn', dbl: true, up: true, three: true };
     this._events();
-    let t; new ResizeObserver(() => { clearTimeout(t); t = setTimeout(() => this.pdf && this.show(this.cur), 120); }).observe(stage);
+    let t; new ResizeObserver(() => { clearTimeout(t); t = setTimeout(() => this.pdf && !this.stage.hidden && this.stage.clientWidth && this.build(this.cur), 120); }).observe(stage);
   }
   async load(pdf, opt) {
-    this.close(); this.pdf = pdf; this.n = pdf.numPages; Object.assign(this, { rtl: true, spread: 'auto', crop: null }, opt);
-    await this.show(clamp(opt.page || 0, 0, this.n - 1));
+    this.close(); this.pdf = pdf; this.n = pdf.numPages;
+    Object.assign(this, { rtl: true, spread: 'auto', crop: null, gap: 0, fit: 'all', margin: 0, cover: true, axis: 'x', fx: 'scroll', sharp: false, vector: true, shadow: false, autoBlank: false, blanks: [] }, opt); this.sizes = opt.sizes ?? [];
+    const p = clamp(opt.page || 0, 0, this.n - 1); if (!this.sizes[p]) await this.measure(p); if (!this.sizes[0]) await this.measure(0);
+    this.build(p); await this.ready();
   }
-  close() {
-    this.seq++; for (const p of this.cache.values()) p.then(free, () => {}); this.cache.clear(); this.sizes.clear();
-    this.pdf?.destroy(); this.pdf = null; this.stage.replaceChildren(); this.el = null;
+  async measure(i) { const v = (await this.pdf.getPage(i + 1)).getViewport({ scale: 1 }); this.sizes[i] = { w: v.width, h: v.height }; }
+  // 全ページの大きさを裏で調べる（見開きの画像が混ざった本のため）
+  async scan() {
+    const pdf = this.pdf, base = this.sizes[0]; let odd = false;
+    for (let i = 0; i < this.n; i++) { if (!this.sizes[i]) { await this.measure(i); if (pdf !== this.pdf) return null; if (this.wide(i) || Math.abs(this.sizes[i].w / this.sizes[i].h - base.w / base.h) > .02) odd = true; } }
+    if (odd) this.build(this.cur);
+    return this.sizes;
   }
-  set(opt) { Object.assign(this, opt); for (const p of this.cache.values()) p.then(free, () => {}); this.cache.clear(); return this.show(this.cur); }
-  async size(i) {
-    if (!this.sizes.has(i)) { const v = (await this.pdf.getPage(i + 1)).getViewport({ scale: 1 }); this.sizes.set(i, { w: v.width, h: v.height }); }
-    return this.sizes.get(i);
+  close() { this.gen++; this.anim?.stop(); this.anim = null; this.drop(); this.pdf?.destroy(); this.pdf = null; this.stage.replaceChildren(); this.els.clear(); this.box = null; }
+  drop() { for (const p of this.cache.values()) p.then(free, () => {}); this.cache.clear(); }
+  set(opt) { Object.assign(this, opt); this.drop(); if (!this.pdf) return; this.build(this.cur); return this.ready(); }
+  size(i) { return this.sizes[i] ?? this.sizes[0]; }
+  wide(i) { const s = this.size(i); return s.w > s.h; }
+  cropOf(i) { return this.crop && !(i === 0 && this.cover) && !this.wide(i) ? this.crop : FULL; }
+
+  // ── 見開きの組み方 ──
+  build(page) {
+    const W = this.stage.clientWidth, H = this.stage.clientHeight; if (!this.pdf || !W) return;
+    this.gen++; this.anim?.stop(); this.anim = null;
+    this.two = this.spread === 'two' || (this.spread === 'auto' && W > H * 1.1);
+    const seq = [], units = [], bl = new Set(this.blanks);
+    for (let i = 0; i < this.n; i++) { if (bl.has(i) && this.two) seq.push(null); seq.push(i); }
+    let j = 0; if (this.two && this.cover) { units.push([0]); j = seq.indexOf(0) + 1; }
+    while (j < seq.length) {
+      const a = seq[j], b = seq[j + 1];
+      if (!this.two || (a !== null && this.wide(a))) { units.push([a]); j++; }
+      else if (b !== undefined && !(b !== null && this.wide(b))) { units.push([a, b]); j += 2; }
+      else { units.push(this.autoBlank ? [a, null] : [a]); j++; }
+    }
+    this.units = units.filter(u => u.some(p => p !== null)); this.at = []; this.units.forEach((u, k) => u.forEach(p => { if (p !== null) this.at[p] = k; }));
+    this.stage.replaceChildren(); this.els.clear(); this.box = null; this.stage.dataset.fx = this.fx;
+    this.ui = this.at[clamp(page ?? 0, 0, this.n - 1)] ?? 0;
+    if (this.fx === 'cont') this.cont(); else { this.mount(); this.report(); }
   }
-  cropOf(i) { return i > 0 && this.crop ? this.crop : { l: 0, t: 0, r: 1, b: 1 }; }
-  // 見開きのとき：表紙は1ページ、あとは2ページずつ
-  async view(i) {
-    const W = this.stage.clientWidth, H = this.stage.clientHeight, s = await this.size(i);
-    const two = this.spread === 'two' || (this.spread === 'auto' && W > H * 1.1 && s.w < s.h);
-    if (!two || i === 0) return [i];
-    const a = i % 2 ? i : i - 1; return a + 1 < this.n ? [a, a + 1] : [a];
+  report() { const u = this.units[this.ui].filter(p => p !== null); this.cur = u[0]; this.last = u[u.length - 1]; this.cb.onPage(this.cur, this.last); }
+  // 1画面分の大きさを決める
+  geom(k) {
+    const m = 1 - this.margin / 50, W = this.stage.clientWidth * m, H = this.stage.clientHeight * m, u = this.units[k], gap = u.length > 1 ? Math.round(W * this.gap / 100) : 0, cell = (W - gap) / u.length;
+    const one = p => { const s = this.size(p), c = this.cropOf(p), w = s.w * (c.r - c.l), h = s.h * (c.b - c.t), z = this.fit === 'width' ? cell / w : this.fit === 'height' ? H / h : Math.min(cell / w, H / h); return { i: p, s, c, w: Math.floor(w * z), h: Math.floor(h * z) }; };
+    const ls = u.map(p => p === null ? null : one(p)), ref = ls.find(Boolean); ls.forEach((l, i) => { if (!l) ls[i] = { i: null, w: ref.w, h: ref.h }; });
+    return { ls, gap, w: ls.reduce((a, l) => a + l.w, gap), h: Math.max(...ls.map(l => l.h)) };
   }
-  async leaf(i, half) {
-    const W = this.stage.clientWidth / (half ? 2 : 1), H = this.stage.clientHeight, s = await this.size(i), c = this.cropOf(i);
-    const w = s.w * (c.r - c.l), h = s.h * (c.b - c.t), k = Math.min(W / w, H / h);
-    return { i, s, c, w: Math.floor(w * k), h: Math.floor(h * k) };
+  unit(k) {
+    const g = this.geom(k), el = document.createElement('div'), sp = document.createElement('div'); el.className = 'unit'; sp.className = 'spread' + (g.ls.length > 1 ? ' two' : '') + (this.shadow ? ' sh' : '');
+    sp.style.cssText = `width:${g.w}px;height:${g.h}px;gap:${g.gap}px;direction:${this.rtl ? 'rtl' : 'ltr'}`;
+    for (const l of g.ls) {
+      const d = document.createElement('div'); d.className = 'leaf'; d.style.width = l.w + 'px'; d.style.height = l.h + 'px'; if (l.i === null) d.classList.add('blank');
+      else { d.dataset.page = l.i; d._l = l; const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', `${l.c.l * l.s.w} ${l.c.t * l.s.h} ${l.s.w * (l.c.r - l.c.l)} ${l.s.h * (l.c.b - l.c.t)}`); svg.setAttribute('preserveAspectRatio', 'none'); d.append(svg); this.paint(d); }
+      sp.append(d);
+    }
+    el.append(sp); Object.assign(el, { _g: g, _z: 1, _x: 0, _y: 0, _k: k }); return el;
+  }
+  async fill(el) {
+    const gen = this.gen;
+    await Promise.all([...el.querySelectorAll('.leaf[data-page]')].map(async d => {
+      if (d.querySelector('canvas')) return; const cv = await this.canvas(d._l).catch(e => { console.warn(e); return null; });
+      if (!cv || gen !== this.gen || d.querySelector('canvas') || !cv.width) return;
+      d.prepend(cv); this.cb.onDraw?.(d);
+    }));
   }
   canvas(l) {
     const key = l.i + ':' + l.w;
     if (!this.cache.has(key)) {
-      const p = draw(this.pdf, l.i, l.w * Math.min(window.devicePixelRatio || 1, 2.5), l.c);
+      const p = draw(this.pdf, l.i, l.w * Math.min(devicePixelRatio || 1, 2.5), l.c).then(c => this.sharp ? sharpen(c) : c);
       this.cache.set(key, p); p.catch(() => this.cache.delete(key));
     }
-    const p = this.cache.get(key); this.cache.delete(key); this.cache.set(key, p);
-    return p;
+    return this.cache.get(key);
   }
-  trim(keep) {
-    for (const [k, p] of this.cache) { if (this.cache.size <= 6) break; if (!keep.has(+k.split(':')[0])) { this.cache.delete(k); p.then(free, () => {}); } }
-  }
-  async show(i, dir = 0) {
-    const my = ++this.seq, pdf = this.pdf; if (!pdf) return;
-    const pages = await this.view(i), ls = await Promise.all(pages.map(p => this.leaf(p, pages.length > 1)));
-    const cvs = await Promise.all(ls.map(l => this.canvas(l)));
-    if (my !== this.seq || pdf !== this.pdf) return;
-    this.cur = pages[0]; this.last = pages[pages.length - 1]; this.zoom = 1; this.pan = { x: 0, y: 0 };
-    const el = document.createElement('div'); el.className = 'spread'; el.style.direction = this.rtl ? 'rtl' : 'ltr';
-    ls.forEach((l, k) => {
-      const d = document.createElement('div'); d.className = 'leaf'; d.dataset.page = l.i; d.style.width = l.w + 'px'; d.style.height = l.h + 'px';
-      const svg = document.createElementNS(NS, 'svg');
-      svg.setAttribute('viewBox', `${l.c.l * l.s.w} ${l.c.t * l.s.h} ${l.s.w * (l.c.r - l.c.l)} ${l.s.h * (l.c.b - l.c.t)}`); svg.setAttribute('preserveAspectRatio', 'none');
-      d._l = l; d.append(cvs[k], svg); el.append(d); this.paint(d);
-    });
-    this.stage.replaceChildren(el); this.el = el;
-    if (dir && !matchMedia('(prefers-reduced-motion: reduce)').matches) el.animate([{ transform: `translateX(${dir * (this.rtl ? -28 : 28)}px)`, opacity: .35 }, { transform: 'none', opacity: 1 }], { duration: 150, easing: 'ease-out' });
-    this.cb.onPage(this.cur, this.last);
-    // 前後を先に描いておく
-    const keep = new Set(pages);
-    for (const j of [this.last + 1, this.cur - 1]) if (j >= 0 && j < this.n) {
-      const v = await this.view(j); if (my !== this.seq) return;
-      for (const p of v) { keep.add(p); const l = await this.leaf(p, v.length > 1); if (my !== this.seq) return; await this.canvas(l).catch(() => {}); if (my !== this.seq) return; }
+  trim(keep) { for (const [k, p] of this.cache) if (!keep.has(+k.split(':')[0])) { this.cache.delete(k); p.then(free, () => {}); } }
+  ready() { const el = this.els.get(this.ui); return el ? this.fill(el) : null; }
+
+  // ── 1画面ずつめくる ──
+  mount() {
+    const keep = [this.ui, this.ui + 1, this.ui - 1].filter(k => this.units[k]);
+    for (const [k, el] of this.els) if (!keep.includes(k)) { el.remove(); this.els.delete(k); }
+    for (const k of keep) {
+      let el = this.els.get(k); if (!el) { el = this.unit(k); this.els.set(k, el); this.stage.append(el); }
+      el.classList.toggle('cur', k === this.ui); if (k !== this.ui) { el._z = 1; this.corner(el, k < this.ui ? -1 : 1); } else if (el._x === 0 && el._y === 0) this.corner(el, 1); this.view(el);
     }
-    this.trim(keep);
+    this.place(0);
+    const gen = this.gen, ui = this.ui;
+    (async () => { for (const k of keep) { if (gen !== this.gen || ui !== this.ui) return; await this.fill(this.els.get(k)); } if (gen === this.gen && ui === this.ui) this.trim(new Set(keep.flatMap(k => this.units[k]))); })();
+  }
+  get L() { return this.axis === 'x' ? this.stage.clientWidth : this.stage.clientHeight; }
+  get sg() { return this.axis === 'x' && this.rtl ? 1 : -1; }      // 進むとき、今のページが動く向き
+  // p：-1（前へ）〜 0 〜 1（次へ）の進み具合
+  place(p) {
+    this.p = p; const T = v => this.axis === 'x' ? `translateX(${v}px)` : `translateY(${v}px)`, a = Math.abs(p), to = this.ui + Math.sign(p), L = this.L, s = this.sg;
+    for (const [k, el] of this.els) {
+      const off = k - this.ui; let t = '', o = 1, z = 1, on = off === 0 || k === to;
+      if (this.fx === 'scroll') t = T(-s * (off - p) * L);
+      else if (this.fx === 'stack') { z = 10 - off; t = off === 0 && p > 0 ? T(s * p * L) : off === -1 ? T(s * (1 + Math.min(0, p)) * L) : ''; }
+      else if (off !== 0 && on) { o = a; z = 5; if (this.fx === 'zoom') t = `scale(${.88 + .12 * a})`; }
+      else if (off === 0 && p && this.fx === 'zoom') { t = `scale(${1 + .15 * a})`; o = 1 - a; }
+      el.style.transform = t; el.style.opacity = o; el.style.zIndex = z; el.style.visibility = on ? '' : 'hidden';
+    }
+  }
+  settle(to, ms = 230) {
+    this.anim?.stop(); const from = this.p, t0 = performance.now(); let raf;
+    const done = () => { cancelAnimationFrame(raf); this.anim = null; if (to) { this.ui += to; this.mount(); this.report(); } else this.place(0); };
+    if (this.fx === 'none' || calm() || !ms) return done();
+    const step = t => { const q = Math.min(1, (t - t0) / (ms * Math.max(.45, Math.abs(to - from)))), e = 1 - (1 - q) ** 3; if (q >= 1) return done(); this.place(from + (to - from) * e); raf = requestAnimationFrame(step); };
+    this.anim = { stop: () => { cancelAnimationFrame(raf); this.anim = null; }, finish: done }; raf = requestAnimationFrame(step);
   }
   go(d) {
-    if (!this.pdf) return;
-    if (d > 0) { if (this.last >= this.n - 1) return this.cb.onEnd(); return this.show(this.last + 1, 1); }
-    if (this.cur > 0) return this.show(this.cur - 1, -1);
+    if (!this.pdf) return; this.anim?.finish?.();
+    if (!this.units[this.ui + d]) { if (d > 0) this.cb.onEnd(); return; }
+    if (this.box) return this.show(this.units[this.ui + d].find(p => p !== null), true);
+    this.settle(d);
   }
-  repaint() { this.el?.querySelectorAll('.leaf').forEach(d => this.paint(d)); }
+  // 画面からはみ出す表示のとき：先に残りを見せてから次へ
+  step(d) {
+    if (!this.pdf) return; if (this.box) { const B = this.box, l = this.L * .9; if (d > 0 && this.ui === this.units.length - 1 && this.atEnd()) return this.cb.onEnd(); return B.scrollBy({ [this.axis === 'x' ? 'left' : 'top']: this.axis === 'x' && this.rtl ? -d * l : d * l, behavior: calm() ? 'auto' : 'smooth' }); }
+    this.anim?.finish?.(); const el = this.els.get(this.ui), b = this.bound(el), r = this.rtl ? 1 : -1;
+    if (el._z === 1) {
+      const H = this.stage.clientHeight * .88, W = this.stage.clientWidth * .88, ex = r * d * b.x;
+      if (b.y > 2 && -el._y * d < b.y - 2) { el._y = clamp(el._y - d * H, -b.y, b.y); return this.view(el, true); }
+      if (b.x > 2 && Math.abs(el._x - ex) > 2) { el._x = clamp(el._x + r * d * W, -b.x, b.x); el._y = d * b.y; return this.view(el, true); }
+    }
+    this.go(d);
+  }
+  show(i, smooth) {
+    if (!this.pdf) return; i = clamp(i, 0, this.n - 1); const k = this.at[i];
+    if (this.box) { this.box.children[0].children[k]?.scrollIntoView({ inline: 'start', block: 'start', behavior: smooth && !calm() ? 'smooth' : 'auto' }); if (!smooth) this.track(); return; }
+    this.anim?.stop(); this.anim = null; if (k === this.ui) return; this.ui = k; for (const el of this.els.values()) el.remove(); this.els.clear(); this.mount(); this.report();
+  }
+  // 拡大とはみ出しの位置
+  bound(el) { return { x: Math.max(0, (el._g.w * el._z - this.stage.clientWidth) / 2), y: Math.max(0, (el._g.h * el._z - this.stage.clientHeight) / 2) }; }
+  corner(el, d) { const b = this.bound(el); el._x = (this.rtl ? -1 : 1) * d * b.x; el._y = d * b.y; }
+  view(el, smooth) { const b = this.bound(el), sp = el.firstChild; el._x = clamp(el._x, -b.x, b.x); el._y = clamp(el._y, -b.y, b.y); sp.style.transition = smooth && !calm() ? 'transform .2s ease-out' : ''; sp.style.transform = `translate(-50%,-50%) translate(${el._x}px,${el._y}px) scale(${el._z})`; }
+  get zoom() { return this.box ? this.cz : this.els.get(this.ui)?._z ?? 1; }
+  zoomTo(z, at) {
+    if (this.box) { this.cz = z; const k = this.cur; this.contSize(); return this.show(k); }
+    const el = this.els.get(this.ui), W = this.stage.clientWidth / 2, H = this.stage.clientHeight / 2, q = z / el._z, a = at ?? { x: W, y: H };
+    el._x = a.x - W - (a.x - W - el._x) * q; el._y = a.y - H - (a.y - H - el._y) * q; el._z = z; this.view(el, true); this.crisp(el);
+  }
+  // 「PDFとして描画」：拡大したら、その大きさで描き直してくっきりさせる
+  async crisp(el) {
+    if (!this.vector || el._z < 1.3) return; const gen = this.gen, z = el._z;
+    for (const d of el.querySelectorAll('.leaf[data-page]')) {
+      const c = await draw(this.pdf, d._l.i, d._l.w * z * Math.min(devicePixelRatio || 1, 2), d._l.c, 1.4e7).catch(() => null); if (!c) return;
+      if (gen !== this.gen || !el.isConnected || el._z !== z) return free(c); d.querySelector('canvas.hi')?.remove(); c.className = 'hi'; d.querySelector('svg').before(c);
+    }
+  }
+  unzoom(el) { el.querySelectorAll('canvas.hi').forEach(c => { c.remove(); free(c); }); }
+
+  // ── スクロール（連続） ──
+  cont() {
+    const B = document.createElement('div'), I = document.createElement('div'); B.className = 'cont ' + this.axis; B.style.direction = this.axis === 'x' && this.rtl ? 'rtl' : 'ltr'; this.cz = 1;
+    this.units.forEach((_, k) => { const el = this.unit(k); I.append(el); }); B.append(I); this.stage.append(B); this.box = B; this.contSize();
+    const gen = this.gen, near = new Set(), run = async () => { if (this.busy) return; this.busy = true; try { while (gen === this.gen) { const el = [...near].filter(e => e.querySelector('.leaf[data-page]:not(:has(canvas))')).sort((a, b) => Math.abs(a._k - this.ui) - Math.abs(b._k - this.ui))[0]; if (!el) break; await this.fill(el); if (el.querySelector('.leaf[data-page]:not(:has(canvas))')) { near.delete(el); } } } finally { this.busy = false; } };
+    const io = new IntersectionObserver(es => { if (gen !== this.gen) return io.disconnect(); for (const x of es) { if (x.isIntersecting) near.add(x.target); else { near.delete(x.target); x.target.querySelectorAll('canvas').forEach(c => c.remove()); } } this.trim(new Set([...near].flatMap(e => this.units[e._k]))); run(); }, { root: B, rootMargin: '60%' });
+    [...I.children].forEach(e => io.observe(e)); const start = this.units[this.ui].find(p => p !== null); this.show(start); this.report();
+    let t; B.addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(() => gen === this.gen && this.track(), 140); }, { passive: true });
+  }
+  contSize() { const g = this.stage.clientWidth * this.gap / 100; for (const el of this.box.firstChild.children) { const z = this.cz, x = this.axis === 'x'; el.style.width = (x ? el._g.w * z + g : Math.max(this.stage.clientWidth, el._g.w * z)) + 'px'; el.style.height = (x ? Math.max(this.stage.clientHeight, el._g.h * z) : el._g.h * z + g) + 'px'; el.firstChild.style.transform = `translate(-50%,-50%) scale(${z})`; } }
+  atEnd() { const B = this.box; return this.axis === 'x' ? Math.abs(B.scrollLeft) + B.clientWidth >= B.scrollWidth - 4 : B.scrollTop + B.clientHeight >= B.scrollHeight - 4; }
+  track() {
+    const r = this.stage.getBoundingClientRect(), c = this.axis === 'x' ? r.left + r.width / 2 : r.top + r.height / 2; let best = this.ui, bd = 1e9;
+    for (const el of this.box.firstChild.children) { const q = el.getBoundingClientRect(), d = this.axis === 'x' ? Math.max(q.left - c, c - q.right, 0) : Math.max(q.top - c, c - q.bottom, 0); if (d < bd) { bd = d; best = el._k; } }
+    if (best !== this.ui) { this.ui = best; this.report(); }
+  }
+
+  repaint() { this.stage.querySelectorAll('.leaf[data-page]').forEach(d => this.paint(d)); }
   paint(d) {
     const { i, s } = d._l, svg = d.querySelector('svg'); svg.replaceChildren();
     for (const m of this.marks(i)) {
@@ -86,62 +190,82 @@ export class Reader {
       for (const k of m.strokes) g.append(rect(k, s));
       svg.append(g);
     }
+    d.classList.toggle('bm', !!this.booked(i));
   }
-  // ── 操作 ──
+  leaves() { return [...(this.box ?? this.els.get(this.ui))?.querySelectorAll('.leaf[data-page]') ?? []]; }
+
+  // ── 指とペンの操作 ──
   _events() {
-    const st = this.stage, P = new Map(); let mode = null, d0, z0, pan0, c0, start, live, penAt = 0;
-    const local = e => { const r = st.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
-    const apply = () => { if (this.el) this.el.style.transform = this.zoom === 1 ? '' : `translate(${this.pan.x}px,${this.pan.y}px) scale(${this.zoom})`; };
-    const bound = () => { const W = st.clientWidth * (this.zoom - 1) / 2, H = st.clientHeight * (this.zoom - 1) / 2; this.pan.x = clamp(this.pan.x, -W, W); this.pan.y = clamp(this.pan.y, -H, H); };
-    const at = e => {
-      for (const d of this.el?.children ?? []) { const r = d.getBoundingClientRect(); if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) { const c = d._l.c; return { d, x: c.l + (e.clientX - r.left) / r.width * (c.r - c.l), y: c.t + (e.clientY - r.top) / r.height * (c.b - c.t) }; } }
-    };
+    const st = this.stage, P = new Map(); let mode = null, d0, z0, c0, v0, start, live, penAt = 0, tapT, tap0, hist = [];
+    const local = e => { const r = st.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }, el = () => this.els.get(this.ui);
+    const at = e => { for (const d of this.leaves()) { const r = d.getBoundingClientRect(); if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) { const c = d._l.c; return { d, x: c.l + (e.clientX - r.left) / r.width * (c.r - c.l), y: c.t + (e.clientY - r.top) / r.height * (c.b - c.t) }; } } };
     const inLeaf = (d, e) => { const r = d.getBoundingClientRect(), c = d._l.c; return { x: clamp(c.l + (e.clientX - r.left) / r.width * (c.r - c.l), 0, 1), y: clamp(c.t + (e.clientY - r.top) / r.height * (c.b - c.t), 0, 1) }; };
-    const dropLive = () => { live?.g.remove(); live = null; };
+    const dropLive = () => { live?.g.remove(); live = null; }, mid = () => { const a = [...P.values()]; return { x: a.reduce((s, p) => s + p.x, 0) / a.length, y: a.reduce((s, p) => s + p.y, 0) / a.length }; };
     st.addEventListener('pointerdown', e => {
-      if (!this.el || e.button > 0) return;
-      const pen = e.pointerType === 'pen';
-      if (!pen && Date.now() - penAt < 600) return;           // ペンを使っている間の手のひらは無視
-      try { st.setPointerCapture(e.pointerId); } catch {}
+      if (!this.pdf || e.button > 0) return; const pen = e.pointerType === 'pen';
+      if (!pen && Date.now() - penAt < 600) return;             // ペンを使っている間の手のひらは無視
+      if (!this.box || pen || this.drawing) try { st.setPointerCapture(e.pointerId); } catch {}
       if (pen) { P.clear(); penAt = Date.now(); }
       P.set(e.pointerId, local(e));
-      if (P.size === 2) { dropLive(); mode = 'pinch'; const [a, b] = [...P.values()]; d0 = Math.hypot(a.x - b.x, a.y - b.y) || 1; z0 = this.zoom; pan0 = { ...this.pan }; c0 = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; return; }
-      if (P.size > 2) return;
-      start = { ...local(e), t: Date.now(), e }; pan0 = { ...this.pan };
+      if (P.size === 3) { mode = 'three'; c0 = mid(); this.place0(); return; }
+      if (P.size === 2) {
+        dropLive(); if (mode === 'flip') this.place0(); mode = 'pinch'; const [a, b] = [...P.values()]; d0 = Math.hypot(a.x - b.x, a.y - b.y) || 1; z0 = this.zoom; c0 = mid(); v0 = this.box ? null : { x: el()._x, y: el()._y }; return;
+      }
+      if (P.size > 3) return;
+      this.anim?.finish?.(); start = { ...local(e), t: Date.now(), e }; hist = [];
       const h = (pen || this.drawing) && at(e);
       if (h) { mode = 'draw'; const g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'mk live'); h.d.querySelector('svg').append(g); live = { d: h.d, g, pts: [{ x: h.x, y: h.y }] }; }
-      else mode = this.zoom > 1 ? 'pan' : 'swipe';
+      else { mode = 'wait'; if (!this.box) v0 = { x: el()._x, y: el()._y }; }
     });
     st.addEventListener('pointermove', e => {
-      if (!P.has(e.pointerId)) return; P.set(e.pointerId, local(e)); if (e.pointerType === 'pen') penAt = Date.now();
+      if (!P.has(e.pointerId)) return; P.set(e.pointerId, local(e)); if (e.pointerType === 'pen') penAt = Date.now(); const p = local(e);
       if (mode === 'pinch' && P.size >= 2) {
-        const [a, b] = [...P.values()], m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, W = st.clientWidth / 2, H = st.clientHeight / 2;
-        this.zoom = clamp(z0 * Math.hypot(a.x - b.x, a.y - b.y) / d0, 1, 5); const k = this.zoom / z0;
-        this.pan = { x: m.x - W - (c0.x - W - pan0.x) * k, y: m.y - H - (c0.y - H - pan0.y) * k }; bound(); apply();
-      } else if (mode === 'pan') { const p = local(e); this.pan = { x: pan0.x + p.x - start.x, y: pan0.y + p.y - start.y }; bound(); apply(); }
-      else if (mode === 'draw' && live) { live.pts.push(inLeaf(live.d, e)); live.g.replaceChildren(rect(snap(live.pts, live.d._l.s), live.d._l.s)); }
+        const [a, b] = [...P.values()], m = mid(), z = clamp(z0 * Math.hypot(a.x - b.x, a.y - b.y) / d0, 1, 5);
+        if (this.box) { this.pz = z; return; }
+        const u = el(), W = st.clientWidth / 2, H = st.clientHeight / 2, k = z / z0; u._z = z; u._x = m.x - W - (c0.x - W - v0.x) * k; u._y = m.y - H - (c0.y - H - v0.y) * k; return this.view(u);
+      }
+      if (mode === 'draw' && live) { live.pts.push(inLeaf(live.d, e)); return live.g.replaceChildren(rect(snap(live.pts, live.d._l.s), live.d._l.s)); }
+      if (this.box || mode === 'three' || mode === 'done') return;
+      const dx = p.x - (start?.x ?? 0), dy = p.y - (start?.y ?? 0);
+      if (mode === 'wait' && Math.hypot(dx, dy) > 9) {
+        const u = el(), b = this.bound(u), hz = Math.abs(dx) > Math.abs(dy), room = hz ? (dx > 0 ? b.x - v0.x : b.x + v0.x) : (dy > 0 ? b.y - v0.y : b.y + v0.y);
+        mode = u._z > 1.02 || room > 3 ? 'pan' : hz === (this.axis === 'x') ? 'flip' : !hz && dy < 0 ? 'up' : 'none';
+      }
+      if (mode === 'pan') { const u = el(); u._x = v0.x + dx; u._y = v0.y + dy; this.view(u); }
+      if (mode === 'flip') { const d = this.axis === 'x' ? dx : dy; hist.push([e.timeStamp, d]); if (hist.length > 6) hist.shift(); let q = clamp(d * this.sg / this.L, -1, 1); if (!this.units[this.ui + Math.sign(q)]) q *= .18; this.fx === 'none' ? (this.p = q) : this.place(q); }
     });
     const up = e => {
-      if (!P.has(e.pointerId)) return; const p = local(e); P.delete(e.pointerId);
-      if (mode === 'pinch') { if (!P.size) { mode = null; if (this.zoom < 1.08) { this.zoom = 1; this.pan = { x: 0, y: 0 }; apply(); } } return; }
-      const m = mode; mode = null; const dx = p.x - start.x, dy = p.y - start.y, moved = Math.hypot(dx, dy), l = live; dropLive();
-      if (e.type === 'pointercancel') return;
+      if (!P.has(e.pointerId)) return; const p = local(e), c = P.size > 1 ? mid() : null; P.delete(e.pointerId); const cancel = e.type === 'pointercancel';
+      if (mode === 'three') { if (cancel || !c) { mode = 'done'; return; } const dx = c.x - c0.x; mode = 'done'; if (Math.abs(dx) > 50 && this.tap.three) this.cb.onThree?.((dx > 0) === this.rtl ? 1 : -1); return; }
+      if (mode === 'pinch') { mode = 'done'; if (this.box) { if (this.pz) { this.zoomTo(this.pz < 1.08 ? 1 : this.pz); this.pz = null; } return; } const u = el(); if (u._z < 1.08) { u._z = 1; this.unzoom(u); this.view(u, true); } else this.crisp(u); return; }
+      if (P.size) return; const m = mode; mode = null; if (!start) return; const dx = p.x - start.x, dy = p.y - start.y, moved = Math.hypot(dx, dy), l = live; dropLive();
+      if (m === 'flip') {
+        const [a, z] = [hist[0], hist[hist.length - 1]], v = a && z && z[0] > a[0] ? (z[1] - a[1]) / (z[0] - a[0]) * this.sg : 0, d = Math.sign(this.p), ok = !cancel && d && (Math.abs(this.p) > .22 || v * d > .35);
+        if (ok && !this.units[this.ui + d]) { this.settle(0); if (d > 0) this.cb.onEnd(); return; } return this.settle(ok ? d : 0);
+      }
+      if (cancel || m === 'done') return;
+      if (m === 'up') { if (dy < -90 && this.tap.up) this.cb.onUp?.(); return; }
       if (m === 'draw' && moved > 10 && l) return this.cb.onStroke(l.d._l.i, toLine(snap(l.pts, l.d._l.s), l.d), l.d._l.s);
-      if (moved < 10 && Date.now() - start.t < 600) return this._tap(start.e, p, at);
-      if (m === 'swipe' && Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.3) this.go((dx > 0) === this.rtl ? 1 : -1);
+      if (moved < 10 && Date.now() - start.t < 600) tapped(start.e, p);
     };
-    // 指を離したあとに続く click が、開いたばかりのダイアログを押してしまうのを防ぐ
-    st.addEventListener('touchend', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+    const tapped = (e, p) => {
+      const h = at(e);
+      if (h) for (const m of this.marks(h.d._l.i)) if (m.strokes.some(k => h.x > k.x - .008 && h.x < k.x + k.w + .008 && h.y > k.y - .006 && h.y < k.y + k.h + .006)) return this.cb.onMark(m.id);
+      const f = p.x / st.clientWidth, edge = !this.drawing && (f < .3 || f > .7);
+      if (edge && this.tap.edge !== 'none') { if (this.tap.edge === 'menu') return this.cb.onTap(); return this.step(this.tap.edge === 'next' ? 1 : (f < .3) === this.rtl ? 1 : -1); }
+      // 真ん中：2回続けて押したら拡大、1回ならメニュー
+      if (!this.tap.dbl) return this.cb.onTap();
+      if (tap0 && Date.now() - tap0 < 320) { clearTimeout(tapT); tap0 = 0; return this.cb.onDouble(p); }
+      tap0 = Date.now(); clearTimeout(tapT); tapT = setTimeout(() => { tap0 = 0; this.cb.onTap(); }, 260);
+    };
     st.addEventListener('pointerup', up); st.addEventListener('pointercancel', up);
+    // 指を離したあとに続く click が、開いたばかりの画面を押してしまうのを防ぐ
+    st.addEventListener('touchend', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+    // 連続スクロール中でも、ペンと「指で線を引く」はスクロールさせない
+    st.addEventListener('touchstart', e => { if (this.box && (this.drawing || e.touches.length > 1 || [...e.changedTouches].some(t => t.touchType === 'stylus')) && e.cancelable) e.preventDefault(); }, { passive: false });
   }
-  _tap(e, p, at) {
-    const h = at(e);
-    if (h) for (const m of this.marks(h.d._l.i)) if (m.strokes.some(k => h.x > k.x - .008 && h.x < k.x + k.w + .008 && h.y > k.y - .006 && h.y < k.y + k.h + .006)) return this.cb.onMark(m.id);
-    if (this.zoom > 1) { this.zoom = 1; this.pan = { x: 0, y: 0 }; this.el.style.transform = ''; return; }
-    const f = p.x / this.stage.clientWidth;
-    if (this.drawing || (f > .3 && f < .7)) return this.cb.onTap();
-    this.go((f <= .3) === this.rtl ? 1 : -1);
-  }
+  place0() { if (!this.box) this.place(0); }
+  toggleZoom(p) { const z = this.zoom; if (z > 1.02) { if (this.box) return this.zoomTo(1); const u = this.els.get(this.ui); this.unzoom(u); u._z = 1; this.corner(u, 1); this.view(u, true); } else this.zoomTo(2, p); }
 }
 // 引いた線を、まっすぐな帯にそろえる。囲んだときは四角にする
 export function snap(pts, s) {
