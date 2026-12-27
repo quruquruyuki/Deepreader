@@ -172,12 +172,17 @@ export function ear(C) {
     try { if (A.duration) navigator.mediaSession?.setPositionState?.({ duration: A.duration, position: Math.min(A.currentTime, A.duration), playbackRate: A.playbackRate }); } catch {}
   }
   let drag = null; $('mini').addEventListener('input', e => { drag = +e.target.value; bar(); }); $('mini').addEventListener('change', e => { A.currentTime = +e.target.value; drag = null; bar(); });
-  $('mini').addEventListener('click', e => { const k = e.target.closest('[data-m]')?.dataset.m; if (k === 'g' && al) { al.follow = true; lit(); } if (k === 'b') skip(-15); if (k === 'f') skip(30); if (k === 'p') A.paused ? A.play() : A.pause(); if (k === 'r') { const R = [1, 1.2, 1.4, 1.6, 1.8, 2, .8], v = R[(R.indexOf(opt().rate) + 1) % R.length]; setOpt({ rate: v }); A.playbackRate = v; bar(); } if (k === 'x') { A.pause(); keep(); now = heard = null; lit(); show(); } });
+  $('mini').addEventListener('click', e => { const k = e.target.closest('[data-m]')?.dataset.m; if (k === 'g' && al) { al.follow = true; lit(); } if (k === 'b') skip(-15); if (k === 'f') skip(30); if (k === 'p') A.paused ? A.play() : A.pause(); if (k === 'r') { const R = [1, 1.2, 1.4, 1.6, 1.8, 2, .8], v = R[(R.indexOf(opt().rate) + 1) % R.length]; setOpt({ rate: v }); A.playbackRate = v; bar(); } if (k === 'x') { stop(); lit(); show(); } });
   box.addEventListener('click', async e => {
     const t = e.target.closest('button'), d = t?.dataset; if (!d) return; if (d.play) { if (now === d.play && !A.paused) A.pause(); else play(d.play); } if (d.get) fetchOne(d.get); if (d.e) { job = null; show(); } if (d.up) { t.disabled = true; upload(d.up).then(() => toast('送りました'), x => toast(x.message, 1)).finally(show); }
-    if (d.rm) { const a = S.audio(d.rm); dlg('音声を消す', `<p>「${esc(a.title)}」の音声を、全部の端末から消します。本と読んだ記録は残ります。</p><div class="acts"><button class="danger" id="erY">消す</button></div>`); $('erY').onclick = async () => { shut(); if (now === a.id) { A.pause(); now = heard = null; } await S.save('audio', a.id, { deleted: true }); await S.del('blobs', 'a:' + a.id); if (a.up) api({ action: 'del', id: a.id }, FN).catch(() => {}); show(); }; }
+    if (d.rm) { const a = S.audio(d.rm); dlg('音声を消す', `<p>「${esc(a.title)}」の音声を、全部の端末から消します。本と読んだ記録は残ります。</p><div class="acts"><button class="danger" id="erY">消す</button></div>`); $('erY').onclick = async () => { shut(); if (now === a.id) stop(); await S.save('audio', a.id, { deleted: true }); await S.del('blobs', 'a:' + a.id); if (a.up) api({ action: 'del', id: a.id }, FN).catch(() => {}); show(); }; }
   });
+  // 再生をやめて片づける。聞いた所は残す
+  function stop() { A.pause(); keep(); now = heard = null; A.removeAttribute('src'); A.load(); if ('mediaSession' in navigator) navigator.mediaSession.metadata = null; }
+  // 別の本を開いたら、前の本の音声は片づける
+  function enter(id) { const a = now && S.audio(now); if (!a || a.book === id) return; const on = !A.paused; stop(); show(); if (on) toast(`「${a.bt.slice(0, 20)}」の音声を止めました。続きはホームから聞けます`); }
+  new ResizeObserver(() => document.body.style.setProperty('--mini', $('mini').offsetHeight + 'px')).observe($('mini'));
   // 本を閉じるとき
   function close() { if (here()) A.pause(); al = null; C.rd.setHot([]); }
-  return { read, turned, close, btn, show, makeDlg, busy: () => job && !job.err, playing: () => !A.paused };
+  return { read, turned, close, enter, btn, show, makeDlg, busy: () => job && !job.err, playing: () => !A.paused };
 }

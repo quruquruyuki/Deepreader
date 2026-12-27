@@ -39,8 +39,8 @@ export async function lookup(isbn, api) {
 export async function scan(id, pdf, go, say) {
   const n = pdf.numPages, q = []; for (let i = n - 1; i >= Math.max(0, n - 12); i--) q.push(i); for (let i = 1; i <= Math.min(5, n - 1); i++) if (!q.includes(i)) q.push(i); const back = new Set(); let weak = null, ocr = null, skip = false, txt = 0;
   for (const [k, i] of q.entries()) {
-    if (!go()) return { stop: true }; say?.(k + 1, q.length); let t = await pageText(pdf, i).catch(() => '');
-    if (t.length > 5) txt++; else { t = await S.get('blobs', `t:${id}:${i}`); if (t == null) { ocr ??= await O.has(); if (!ocr) { skip = true; continue; } const r = await O.read(pdf, i); t = r.text; await S.saveLines(id, i, r.lines); await S.saveText(id, i, t); } }
+    if (!go()) return { stop: true }; let t = await pageText(pdf, i).catch(() => '');
+    if (t.length > 5) txt++; else { t = await S.get('blobs', `t:${id}:${i}`); if (t == null) { ocr ??= await O.has(); if (!ocr) { skip = true; continue; } say?.(k + 1, q.length); const r = await O.read(pdf, i); t = r.text; await S.saveLines(id, i, r.lines); await S.saveText(id, i, t); } }
     const j = judge(t); if (j?.own === 2) return { isbn: j.isbn }; if (j?.own) back.add(j.isbn); if (j) weak ??= j.isbn;
   }
   if (back.size === 1) return { isbn: [...back][0] };
@@ -63,8 +63,8 @@ export const due = b => b && !b.isbnAt && !b.deleted;
 // 本棚を出している間に、まだ調べていない本を1冊ずつ調べる
 export function queue({ api, on, busy, done, note }) {
   let act = false; return async function next() {
-    if (act || !on() || !navigator.onLine) return; act = true; const seen = new Set(); let hit = 0; S.cfg.set('isbnRun', 1);
-    try { while (on() && !busy() && navigator.onLine) { const have = new Map((await S.all('files')).map(f => [f.id, f])), b = S.books().find(x => due(x) && have.has(x.id) && !seen.has(x.id)); if (!b) break; seen.add(b.id); let P; try { P = await openPdf(b.id, have.get(b.id).size); const r = await run(b.id, P, api, { go: () => on() && !busy(), say: (k, n) => note(b, k, n) }); if (r.stop) break; if (r.changed) { hit++; done(b.id, r.changed); } } catch (e) { console.warn('isbn', e); if (/ログイン/.test(e.message)) break; } finally { P?.destroy(); } } }
-    finally { act = false; S.cfg.set('isbnRun', 0); note(null, hit); }
+    if (act || !on() || !navigator.onLine) return; act = true; const seen = new Set(); let hit = 0, need = 0; S.cfg.set('isbnRun', 1);
+    try { while (on() && !busy() && navigator.onLine) { const have = new Map((await S.all('files')).map(f => [f.id, f])), b = S.books().find(x => due(x) && have.has(x.id) && !seen.has(x.id)); if (!b) break; seen.add(b.id); let P; try { P = await openPdf(b.id, have.get(b.id).size); const r = await run(b.id, P, api, { go: () => on() && !busy(), say: (k, n) => note(b, k, n) }); if (r.stop) break; if (r.skip) need++; if (r.changed) { hit++; done(b.id, r.changed); } } catch (e) { console.warn('isbn', e); if (/ログイン/.test(e.message)) break; } finally { P?.destroy(); } } }
+    finally { act = false; S.cfg.set('isbnRun', 0); note(null, need); }
   };
 }
