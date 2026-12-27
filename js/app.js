@@ -8,7 +8,9 @@ const sb = supabase.createClient(SB, 'sb_publishable_5KRsDfHG07lsUL7uUr6zpQ_2ehu
 const $ = id => document.getElementById(id), cfg = S.cfg;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const toast = (m, bad) => window.Motion?.toast ? Motion.toast(m, { type: bad ? 'error' : 'ok' }) : console.log(m);
-const show = id => { for (const s of ['login', 'shelf', 'reader']) $(s).hidden = s !== id; $('boot').hidden = true; };
+const show = id => { for (const s of ['login', 'shelf', 'reader']) $(s).hidden = s !== id; $('boot').hidden = true; tint(); };
+// 画面の上の端の色を、今の画面に合わせる
+const tint = () => { document.querySelector('meta[name=theme-color]').content = !$('shelf').hidden && $('shelf').classList.contains('wood') ? '#3d2110' : '#ffffff'; };
 const day = (t = Date.now()) => new Date(t).toLocaleDateString('sv-SE');
 const md = t => { const d = new Date(t); return `${d.getMonth() + 1}月${d.getDate()}日`; };
 const mins = s => s < 60 ? '1分未満' : s < 3600 ? `${Math.round(s / 60)}分` : `${Math.floor(s / 3600)}時間${Math.round(s % 3600 / 60)}分`;
@@ -100,13 +102,13 @@ async function renderShelf() {
   // 絞りこみ・検索のときはフォルダの中もまとめて出す
   const a = bs.filter(b => inF(b, flt) && (wide || inn(b) === fol) && (!fq || (b.title + (b.author || '') + (b.yomi || '')).normalize('NFKC').toLowerCase().includes(fq))).sort(cmp); shown = a.map(b => b.id);
   $('fs').value = by; for (const x of $('fz').children) x.classList.toggle('on', x.dataset.z === size);
-  const one = b => { const h = have.has(b.id), p = Math.round((b.page + 1) / b.pages * 100), rdy = h && st(b) !== 'done'; return `<div class="sb${h ? '' : ' off'}${sel?.has(b.id) ? ' pk' : ''}"><button class="bk" ${sel ? `data-sel="${b.id}" aria-pressed="${sel.has(b.id)}"` : `${rdy ? 'data-open' : 'data-info'}="${b.id}"`} aria-label="${esc(b.title)}${sel ? 'を選ぶ' : rdy ? 'を読む' : 'を見る'}"><i class="cv"><span class="w">${im(b)}${st(b) === 'reading' ? `<u><b style="width:${p}%"></b></u>` : ''}${b.fav ? ic('heart', 1) : ''}${st(b) === 'done' ? '<em>読了</em>' : ''}${sel ? '<s></s>' : ''}</span></i></button><button class="cap" ${sel ? 'data-sel' : 'data-info'}="${b.id}" data-id="${b.id}" aria-label="${esc(b.title)}の情報">${esc(b.title)}</button></div>`; };
+  const one = b => { const h = have.has(b.id), rdy = h && st(b) !== 'done'; return `<div class="sb${h ? '' : ' off'}${sel?.has(b.id) ? ' pk' : ''}"><button class="bk" ${sel ? `data-sel="${b.id}" aria-pressed="${sel.has(b.id)}"` : `${rdy ? 'data-open' : 'data-info'}="${b.id}"`} aria-label="${esc(b.title)}${sel ? 'を選ぶ' : rdy ? 'を読む' : 'を見る'}"><i class="cv"><span class="w">${im(b)}${b.fav ? ic('heart', 1) : ''}${st(b) === 'done' ? '<em>読了</em>' : ''}${sel ? '<s></s>' : ''}</span></i></button><button class="cap" ${sel ? 'data-sel' : 'data-info'}="${b.id}" data-id="${b.id}" aria-label="${esc(b.title)}の情報">${esc(b.title)}</button></div>`; };
   const box = f => { const c = bs.filter(b => b.folder === f.id).sort(cmp); return `<div class="sb fo"><button class="bk" data-fol="${f.id}" aria-label="フォルダ ${esc(f.name)}を開く"><i class="cv"><span class="w bx">${c.slice(0, 4).map(b => `<i>${im(b)}</i>`).join('') || '<small>空</small>'}</span></i></button><button class="cap" data-fol="${f.id}">${esc(f.name)}（${c.length}）</button></div>`; };
   const cells = (fol || wide || sel ? '' : fs.map(box).join('')) + a.map(one).join('');
   $('all').innerHTML = `<div class="shelf ${size}">${cells || `<p class="sub">${wide ? '合う本がありません。' : fol ? 'まだ空です。「この棚に本を入れる」で選べます。' : bs.length ? '本は全部フォルダに入っています。' : '「本を追加」からPDFを入れると、ここに並びます。'}</p>`}</div>`;
   const fo = fs.find(f => f.id === fol); $('fHead').hidden = !fo || wide; if (fo) $('fHead').innerHTML = `<button data-up>‹ 本棚</button><b>${esc(fo.name)}</b><button data-fadd>この棚に本を入れる</button><button data-fren>名前を変える</button><button data-fdel>フォルダをなくす</button>`;
   $('mkF').hidden = !!fol; $('edB').textContent = sel ? 'やめる' : '選ぶ'; $('pick').hidden = !sel; if (sel) $('pick').innerHTML = `<b>${sel.size}冊</b><button data-psel>${a.length && a.every(b => sel.has(b.id)) ? '全部外す' : '全部選ぶ'}</button><span class="sp"></span>${into ? `<button class="primary" data-pin ${sel.size ? '' : 'disabled'}>「${esc(fs.find(f => f.id === into)?.name ?? '')}」に入れる</button>` : `${[...sel].some(id => inn(S.book(id) ?? {})) ? '<button data-pout>フォルダから出す</button>' : ''}<button class="primary" data-pmove ${sel.size ? '' : 'disabled'}>フォルダに入れる</button>`}`;
-  const all = cfg.get('tab', 'home') === 'all'; for (const k of ['hero', 'week', 'lists']) $(k).hidden = all; $('all').hidden = !all; $('shelf').classList.toggle('wood', all); if (!all) { $('fHead').hidden = true; $('pick').hidden = true; } $('filt').hidden = !all || !bs.length; for (const x of $('tab').children) x.setAttribute('aria-selected', (x.dataset.tab === 'all') === all);
+  const all = cfg.get('tab', 'home') === 'all'; for (const k of ['hero', 'week', 'lists']) $(k).hidden = all; $('all').hidden = !all; $('shelf').classList.toggle('wood', all); tint(); if (!all) { $('fHead').hidden = true; $('pick').hidden = true; } $('filt').hidden = !all || !bs.length; for (const x of $('tab').children) x.setAttribute('aria-selected', (x.dataset.tab === 'all') === all);
   heal(bs);
 }
 // 表紙がない本は、1ページ目から作る
