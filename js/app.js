@@ -71,9 +71,9 @@ function label(b, i) {
 }
 
 // ── 本棚 ──
-const cov = new Map(); let have = new Set();
+const cov = new Map(), noCov = new Set(); let have = new Set();
 async function coverOf(id) { if (!cov.has(id)) cov.set(id, await S.get('blobs', 'c:' + id)); return cov.get(id); }
-let flt = '', fq = ''; const inF = (b, k) => !k || (k === 'fav' ? b.fav : k === 'bm' ? b.bm?.length : k[0] === 'g' ? b.genre === k.slice(2) : (b.tags ?? []).includes(k.slice(2)));
+let flt = '', fq = ''; const inF = (b, k) => !k || (k[0] === 's' && k[1] === ':') ? !k || (b.status || 'unread') === k.slice(2) : (k === 'fav' ? b.fav : k === 'bm' ? b.bm?.length : k[0] === 'g' ? b.genre === k.slice(2) : (b.tags ?? []).includes(k.slice(2)));
 async function renderShelf() {
   have = new Set((await S.all('files')).map(f => f.id));
   const bs = S.books(); for (const b of bs) await coverOf(b.id);
@@ -87,16 +87,31 @@ async function renderShelf() {
   } else $('hero').innerHTML = '';
   const ss = S.sessions(), wk = [...Array(7)].map((_, i) => { const t = Date.now() - (6 - i) * 864e5; return { t, s: ss.filter(s => day(s.start) === day(t)).reduce((a, s) => a + s.sec, 0) }; }), mx = Math.max(600, ...wk.map(w => w.s)), tot = wk.reduce((a, w) => a + w.s, 0);
   $('week').innerHTML = ss.length ? `<h2>この7日間<span>${mins(tot)}</span></h2><div class="week">${wk.map(w => `<div>${w.s >= 60 ? Math.round(w.s / 60) + '分' : ''}<i class="${w.s ? '' : 'z'}" style="height:${w.s ? Math.max(4, w.s / mx * 64) : 2}px"></i>${'日月火水木金土'[new Date(w.t).getDay()]}</div>`).join('')}</div>` : '';
-  const gs = [...new Set(bs.map(b => b.genre).filter(Boolean))], ts = [...new Set(bs.flatMap(b => b.tags ?? []))], chips = [['', 'すべて'], ['fav', 'お気に入り'], ['bm', 'しおりあり'], ...gs.map(g => ['g:' + g, g]), ...ts.map(t => ['t:' + t, '#' + t])].filter(([k]) => !k || k === flt || bs.some(b => inF(b, k)));
-  if (!chips.some(([k]) => k === flt)) flt = ''; $('filt').hidden = bs.length < 2 || (chips.length < 2 && bs.length < 8);
-  $('chips').innerHTML = chips.length > 1 ? chips.map(([k, l]) => `<button data-f="${esc(k)}" class="${k === flt ? 'on' : ''}">${esc(l)}</button>`).join('') : ''; const ok = b => inF(b, flt) && (!fq || (b.title + (b.author || '') + (b.yomi || '')).normalize('NFKC').toLowerCase().includes(fq)), nar = flt || fq;
-  const sec = (t, a, f) => (a = a.filter(ok)).length ? `<h2>${t}<span>${a.length}冊</span></h2><div class="grid">${a.map(b => `<button class="bk${b.fav ? ' fav' : ''}" data-info="${b.id}">${im(b)}${b.fav ? ic('heart', 1) : ''}<span>${esc(b.title)}</span><small>${have.has(b.id) ? f(b) : 'PDFはこの端末にありません'}</small></button>`).join('')}</div>` : '';
-  $('lists').innerHTML = sec('読書中', nar ? rd : rd.slice(1), b => `${Math.round((b.page + 1) / b.pages * 100)}%`) + sec('未読', un, b => `${b.pages}ページ`) + sec('読了', dn, b => md(b.finished) + (b.noteAt ? '・ノートあり' : ''));
+  const sec = (t, a, f, n = a.length) => a.length ? `<h2>${t}<span>${n}冊</span></h2><div class="grid">${a.map(b => `<button class="bk${b.fav ? ' fav' : ''}" data-info="${b.id}">${im(b)}${b.fav ? ic('heart', 1) : ''}<span>${esc(b.title)}</span><small>${have.has(b.id) ? f(b) : 'PDFはこの端末にありません'}</small></button>`).join('')}</div>` : '';
+  $('lists').innerHTML = sec('読書中', rd.slice(1), b => `${Math.round((b.page + 1) / b.pages * 100)}%`) + sec('未読', un.slice(0, 6), b => `${b.pages}ページ`, un.length) + (un.length > 6 || dn.length ? `<button class="link more" data-tab="all">本棚で全部見る（${bs.length}冊）</button>` : '');
+  // 本棚：全部の本を並べる
+  const st = b => b.status || 'unread', gs = [...new Set(bs.map(b => b.genre).filter(Boolean))], ts = [...new Set(bs.flatMap(b => b.tags ?? []))], chips = [['', 'すべて'], ['s:reading', '読書中'], ['s:unread', '未読'], ['s:done', '読了'], ['fav', 'お気に入り'], ['bm', 'しおりあり'], ...gs.map(g => ['g:' + g, g]), ...ts.map(t => ['t:' + t, '#' + t])].map(([k, l]) => [k, l, bs.filter(b => inF(b, k)).length]).filter(([k, , n]) => !k || n);
+  if (!chips.some(([k]) => k === flt)) flt = '';
+  $('chips').innerHTML = chips.map(([k, l, n]) => `<button data-f="${esc(k)}" class="${k === flt ? 'on' : ''}">${esc(l)} <small>${n}</small></button>`).join('');
+  const by = cfg.get('sort', 'last'), size = cfg.get('size', 'm'), nm = b => b.yomi || b.title, ja = (x, y) => x.localeCompare(y, 'ja', { numeric: true }), cmp = { last: (a, b) => (b.last || 0) - (a.last || 0) || b.added - a.added, added: (a, b) => b.added - a.added, title: (a, b) => ja(nm(a), nm(b)), author: (a, b) => !a.author - !b.author || ja(a.author || '', b.author || '') || ja(nm(a), nm(b)) }[by];
+  const a = bs.filter(b => inF(b, flt) && (!fq || (b.title + (b.author || '') + (b.yomi || '')).normalize('NFKC').toLowerCase().includes(fq))).sort(cmp);
+  $('fs').value = by; for (const x of $('fz').children) x.classList.toggle('on', x.dataset.z === size);
+  $('all').innerHTML = a.length ? `<div class="shelf ${size}">${a.map(b => { const h = have.has(b.id), p = Math.round((b.page + 1) / b.pages * 100); return `<div class="sb${h ? '' : ' off'}"><button class="bk" ${h && st(b) !== 'done' ? 'data-open' : 'data-info'}="${b.id}" aria-label="${esc(b.title)}を${h && st(b) !== 'done' ? '読む' : '見る'}"><i class="cv">${im(b)}${st(b) === 'reading' ? `<u><b style="width:${p}%"></b></u>` : ''}${b.fav ? ic('heart', 1) : ''}${st(b) === 'done' ? '<em>読了</em>' : ''}</i></button><div class="cap"><span>${esc(b.title)}</span><button data-info="${b.id}" aria-label="${esc(b.title)}の情報">${ic('more')}</button></div></div>`; }).join('')}</div>` : bs.length ? '<p class="sub">合う本がありません。</p>' : '<p class="sub">本はまだありません。「本を追加」からPDFを入れると、ここに並びます。</p>';
+  const all = cfg.get('tab', 'home') === 'all'; for (const k of ['hero', 'week', 'lists']) $(k).hidden = all; $('all').hidden = !all; $('filt').hidden = !all || !bs.length; for (const x of $('tab').children) x.setAttribute('aria-selected', (x.dataset.tab === 'all') === all);
+  heal(bs);
+}
+// 表紙がない本は、1ページ目から作る
+let healing = false;
+async function heal(bs) {
+  if (healing) return; const q = bs.filter(b => have.has(b.id) && !cov.get(b.id) && !noCov.has(b.id)); if (!q.length) return; healing = true; let n = 0;
+  for (const b of q) { noCov.add(b.id); try { const p = await openPdf(b.id, b.size); try { await S.put('blobs', await jpeg(p, 0, 420, .8), 'c:' + b.id); cov.delete(b.id); n++; } finally { p.destroy(); } } catch (e) { console.warn(e); } }
+  healing = false; if (n && !$('shelf').hidden) renderShelf();
 }
 $('shelf').addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) return;
-  if ('f' in t.dataset) { flt = t.dataset.f; renderShelf(); } else if (t.dataset.open) openBook(t.dataset.open); else if (t.dataset.info) bookInfo(t.dataset.info); else if ('add' in t.dataset) $('file').click(); else if ('nas' in t.dataset) nasHelp(); else if ('hide' in t.dataset) $('imp').hidden = true;
+  if (t.dataset.tab) { cfg.set('tab', t.dataset.tab); scrollTo(0, 0); renderShelf(); } else if (t.dataset.z) { cfg.set('size', t.dataset.z); renderShelf(); } else if ('f' in t.dataset) { flt = t.dataset.f; renderShelf(); } else if (t.dataset.open) openBook(t.dataset.open); else if (t.dataset.info) bookInfo(t.dataset.info); else if ('add' in t.dataset) $('file').click(); else if ('nas' in t.dataset) nasHelp(); else if ('hide' in t.dataset) $('imp').hidden = true;
 });
+$('fs').onchange = () => { cfg.set('sort', $('fs').value); renderShelf(); };
 $('fq').oninput = () => { fq = $('fq').value.normalize('NFKC').toLowerCase().trim(); renderShelf(); };
 $('addBtn').onclick = () => $('file').click(); $('setBtn').onclick = settings;
 function nasHelp() {

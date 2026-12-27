@@ -40,13 +40,14 @@
 </section>
 
 <section id="shelf" hidden>
-  <header><h1>Deepreader</h1><button id="addBtn">本を追加</button><button class="ghost" id="setBtn">設定</button></header>
+  <header><h1>Deepreader</h1><button id="addBtn">本を追加</button><button class="ghost" id="setBtn">設定</button><nav id="tab" role="tablist"><button role="tab" data-tab="home">ホーム</button><button role="tab" data-tab="all">本棚</button></nav></header>
   <main>
     <div id="imp" class="imp" hidden></div>
     <div id="hero"></div>
     <div id="week"></div>
-    <div id="filt" hidden><input id="fq" type="search" placeholder="書名・著者で探す" aria-label="書名・著者で探す"><div id="chips"></div></div>
     <div id="lists"></div>
+    <div id="filt" hidden><input id="fq" type="search" placeholder="書名・著者で探す" aria-label="書名・著者で探す"><div id="chips"></div><div class="srt"><select id="fs" aria-label="並べる順"><option value="last">最近読んだ順</option><option value="added">入れた順</option><option value="title">書名順</option><option value="author">著者順</option></select><div class="seg" id="fz" aria-label="表紙の大きさ"><button data-z="s">小</button><button data-z="m">中</button><button data-z="l">大</button></div></div></div>
+    <div id="all"></div>
   </main>
   <input type="file" id="file" accept="application/pdf,.pdf" multiple hidden>
 </section>
