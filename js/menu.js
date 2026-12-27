@@ -24,7 +24,7 @@ export const ic = (n, fill) => `<svg class="ic" viewBox="0 0 24 24" fill="${fill
 
 // ── 設定の初期値 ──
 const V = { gap: 0, fit: 'all', margin: 0, cover: true, axis: 'x', fx: 'scroll', bg: 'white', draw: 'pdf', f: {}, con: 1.2, bri: 1 };
-const RS = { edge: 'turn', dbl: 'zoom', up: 'close', three: 'book', scope: 'all', navEnd: false, stat: false, prog: false, tools: true, live: true, bm: true, shadow: false, art: true, ocr: 'here', autoBlank: false, keyLR: 'look', keyUD: true, keySp: true };
+const RS = { edge: 'turn', dbl: 'zoom', up: 'close', three: 'book', scope: 'all', navEnd: false, stat: false, prog: false, tools: true, live: true, bm: true, shadow: false, art: true, ocr: 'here', blk: true, autoBlank: false, keyLR: 'look', keyUD: true, keySp: true };
 export const rs = () => ({ ...RS, ...cfg.get('rs', {}) });
 const setRs = p => cfg.set('rs', { ...cfg.get('rs', {}), ...p });
 export const vs = b => ({ ...V, ...cfg.get('def', {}), ...(b.v ?? {}) });
@@ -226,6 +226,7 @@ export function menu(C) {
   async function setCover(id, url) { await S.put('blobs', url, 'c:' + id); C.cov.delete(id); }
 
   // ── 本の情報 ──
+  const ymd = t => t ? new Date(t).toLocaleDateString('sv-SE') : '';
   const META = [['title', 'タイトル'], ['yomi', 'よみ'], ['author', '著者'], ['genre', 'ジャンル'], ['issued', '出版年（月日）'], ['publisher', '出版元'], ['isbn', 'ISBNコード'], ['memo', 'その他']];
   async function info(id) {
     const b = S.book(id), f = await S.get('files', id), p = C.pace(b), ms = S.marks(id), cv = await S.get('blobs', 'c:' + id), inR = book()?.id === id, d = t => t ? new Date(t).toLocaleString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
@@ -234,15 +235,22 @@ export function menu(C) {
     <div class="acts">${inR ? '' : f ? `<button class="primary" data-k="read">${st === 'reading' ? '続きを読む' : st === 'done' ? 'もう一度読む' : '読み始める'}</button>` : '<button class="primary" data-k="file">PDFを入れ直す</button>'}<button data-k="note">読書ノート</button>${ms.length ? `<button data-k="marks">線を引いた所</button>` : ''}${b.url ? '<button data-k="notion">Notionで開く</button>' : ''}</div>
     ${f ? '' : '<p class="sub">PDFはこの端末にありません。同じPDFを選ぶと、前に読んだ所と線がそのまま戻ります。</p>'}
     <h3>ファイル</h3><p class="fn">${esc(b.file)}</p><h3>読書の状態</h3><div class="seg">${[['unread', '未読'], ['reading', `読書中${b.page ? `（${Math.round((b.page + 1) / b.pages * 100)}%）` : ''}`], ['done', '読了']].map(([k, l]) => `<button data-s="${k}" class="${st === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    ${C.when(b) ? `<p class="sub">${C.when(b)}</p>` : ''}<div class="two"><label>読み始めた日<input type="date" data-d="started" max="${ymd(Date.now())}" value="${ymd(C.from(b))}"></label>${st === 'done' ? `<label>読み終えた日<input type="date" data-d="finished" max="${ymd(Date.now())}" value="${ymd(b.finished)}"></label>` : ''}</div>
     <h3>この本の設定</h3>${toolRow(b)}
     <h3>書誌</h3><button data-k="auto">書名から自動で入れる</button><div id="iC"></div>${META.map(([k, l]) => `<label>${l}<input data-m="${k}" value="${esc(b[k])}" ${k === 'genre' ? 'list="gl"' : ''} ${k === 'title' ? 'id="iT"' : k === 'author' ? 'id="iA"' : ''}></label>`).join('')}<datalist id="gl">${genres.map(g => `<option value="${esc(g)}">`).join('')}</datalist>
     ${S.folders().length ? `<label>フォルダ<select data-m="folder"><option value="">なし</option>${S.folders().map(x => `<option value="${x.id}" ${x.id === b.folder ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
     <label>タグ（読点か空白で区切る）<input data-m="tags" value="${esc((b.tags ?? []).join('、'))}"></label>
     <div class="acts">${f && !inR ? '<button data-k="drop">PDFだけ消して空きを作る</button>' : ''}${inR ? '' : '<button class="danger" data-k="del">本を削除</button>'}</div></div></div>`, () => { if (!inR && !$('shelf').hidden) C.renderShelf(); });
-    let sure = 0; el.onchange = async e => { const k = e.target.dataset.m; if (!k) return; const v = e.target.value.trim(); if (k === 'title' && !v) { e.target.value = S.book(id).title; return; } await S.save('book', id, k === 'folder' ? { folder: v || null } : k === 'tags' ? { tags: [...new Set(v.split(/[、,，\s　]+/).filter(Boolean))] } : { [k]: v, ...(k === 'title' ? { titleSet: true } : {}) }); if (inR) { C.setCur(S.book(id)); C.head(); } };
+    let sure = 0; el.onchange = async e => {
+      const w = e.target.dataset.d; if (w) {
+        const t = e.target.value ? new Date(e.target.value + 'T12:00').getTime() : null, n = S.book(id), s0 = w === 'started' ? t : C.from(n), z = w === 'finished' ? t : n.status === 'done' ? n.finished : null;
+        if (w === 'finished' && !t) return info(id); if (s0 && z && ymd(s0) > ymd(z)) { toast('読み終えた日が、読み始めた日より前になっています', 1); return info(id); }
+        await S.save('book', id, w === 'started' ? { started: t, startedSet: !!t } : { finished: t }); if (inR) C.setCur(S.book(id)); return info(id);
+      }
+      const k = e.target.dataset.m; if (!k) return; const v = e.target.value.trim(); if (k === 'title' && !v) { e.target.value = S.book(id).title; return; } await S.save('book', id, k === 'folder' ? { folder: v || null } : k === 'tags' ? { tags: [...new Set(v.split(/[、,，\s　]+/).filter(Boolean))] } : { [k]: v, ...(k === 'title' ? { titleSet: true } : {}) }); if (inR) { C.setCur(S.book(id)); C.head(); } };
     el.onclick = async e => {
       const t = e.target.closest('button'); if (!t) return; const k = t.dataset.k;
-      if (t.dataset.s) { const s = t.dataset.s; await upd(id, { status: s, ...(s === 'done' ? { finished: b.finished ?? Date.now() } : {}), ...(s === 'reading' ? { last: Date.now() } : {}) }, false); t.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === t)); }
+      if (t.dataset.s) { const s = t.dataset.s; await upd(id, { status: s, ...(s === 'done' ? { finished: b.finished ?? Date.now() } : {}), ...(s === 'reading' ? { last: Date.now() } : {}) }, false); return info(id); }
       if (k === 'read') { shut(); if (S.book(id).status === 'done') await S.save('book', id, { status: 'reading', page: 0 }); C.openBook(id); }
       if (k === 'file') { shut(); $('file').click(); } if (k === 'marks') C.marksDlg(id); if (k === 'note') C.noteDlg(id); if (k === 'notion') window.open(b.url, '_blank');
       if (k === 'drop') { await S.dropFile(id); shut(); C.renderShelf(); toast('PDFを消しました。線と記録は残っています'); }
@@ -261,7 +269,7 @@ export function menu(C) {
     const r = rs();
     dlg('読書画面の設定', `<h3>指の動き</h3>${sel('edge', '画面の両端を押す', r.edge, [['turn', '進む・戻る'], ['next', 'どちらも進む'], ['menu', 'メニューを出す'], ['none', '何もしない（真ん中と同じ）']])}${sel('dbl', '真ん中を2回押す', r.dbl, [['zoom', '拡大・元に戻す'], ['bm', 'しおり'], ['none', '何もしない']])}${sel('up', '上にはらう', r.up, [['close', '本を閉じる'], ['menu', 'メニューを出す'], ['bm', 'しおり'], ['none', '何もしない']])}${sel('three', '3本指で横にはらう', r.three, [['book', '次・前の本に移る'], ['none', '何もしない']])}<p class="sub">「上にはらう」は、ページを縦に動かす設定の本では使えません。</p>
     <h3>次・前の本への移動</h3>${sel('scope', '移る本', r.scope, [['all', '端末にあるすべての本'], ['reading', '読書中の本だけ'], ['unread', '未読と読書中の本'], ['fav', 'お気に入りだけ']])}${sw('navEnd', '読了ずみの本は、最後まで行ったら次の本を開く', r.navEnd)}
-    <h3>表示の助け</h3>${sw('stat', '読書中のステータスバー', r.stat, '時刻と、読んだ割合を上に出す')}${sw('prog', '読書中のプログレスバー', r.prog, '本の中の位置を下に出す')}${sw('tools', '本の設定メニュー', r.tools, '上に並ぶ11個のボタン')}${sw('live', 'テキスト認識のボタン', r.live)}${sel('ocr', '「文字で開く」の読み取り方', r.ocr, [['here', 'iPadの中で（無料）'], ['ai', 'AIで（1ページ約0.13円）']])}${sw('bm', 'ページ上にしおりを表示', r.bm)}
+    <h3>表示の助け</h3>${sw('stat', '読書中のステータスバー', r.stat, '時刻と、読んだ割合を上に出す')}${sw('prog', '読書中のプログレスバー', r.prog, '本の中の位置を下に出す')}${sw('blk', '1回の長さのバー', r.blk, '今回の読書の時間を、左下から伸びる線で出す')}${sw('tools', '本の設定メニュー', r.tools, '上に並ぶ11個のボタン')}${sw('live', 'テキスト認識のボタン', r.live)}${sel('ocr', '「文字で開く」の読み取り方', r.ocr, [['here', 'iPadの中で（無料）'], ['ai', 'AIで（1ページ約0.13円）']])}${sw('bm', 'ページ上にしおりを表示', r.bm)}
     <h3>表示のしかた</h3>${sw('shadow', '見開きの影を表示', r.shadow)}${sw('art', '読み始めに表紙を見せる', r.art)}${sw('autoBlank', '見開きの位置を空白ページで自動でそろえる', r.autoBlank, '見開きの絵が途中に入っている本で使う')}
     <h3>1回の長さ</h3><div class="seg">${[5, 10, 15, 25].map(m => `<button data-min="${m}" class="${m === cfg.get('min', 5) ? 'on' : ''}">${m}分</button>`).join('')}</div>
     <h3>キーボード・ページめくりリモコン</h3>${sel('keyLR', '← → キー', r.keyLR, [['look', '押した向きにめくる'], ['fwd', '→ で進む、← で戻る'], ['none', '使わない']])}${sw('keyUD', '↑ ↓ と PageUp・PageDown でめくる', r.keyUD)}${sw('keySp', 'スペースと Enter で進む', r.keySp)}
@@ -269,7 +277,7 @@ export function menu(C) {
     $('dBody').onchange = e => { const t = e.target, k = t.dataset.k; if (!k) return; setRs({ [k]: t.type === 'checkbox' ? t.checked : t.value }); apply(); };
     $('dBody').onclick = e => { const m = e.target.dataset.min; if (!m) return; cfg.set('min', +m); e.target.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === e.target)); };
   }
-  function apply() { const r = rs(); rd.tap = { edge: r.edge, dbl: r.dbl !== 'none', up: r.up !== 'none', three: r.three !== 'none' }; $('rLive').hidden = !r.live; $('stat').hidden = !r.stat; $('prog').hidden = !r.prog; if (!book()) return; look(); tools(); rd.repaint(); bar(); if (rd.shadow !== r.shadow || rd.autoBlank !== r.autoBlank) rd.set(readerOpt(book())); }
+  function apply() { const r = rs(); rd.tap = { edge: r.edge, dbl: r.dbl !== 'none', up: r.up !== 'none', three: r.three !== 'none' }; $('rLive').hidden = !r.live; $('stat').hidden = !r.stat; $('prog').hidden = !r.prog; $('block').hidden = !r.blk; if (!book()) return; look(); tools(); rd.repaint(); bar(); if (rd.shadow !== r.shadow || rd.autoBlank !== r.autoBlank) rd.set(readerOpt(book())); }
   function bar() { const b = book(); if (!b || rd.cur == null) return; const q = (rd.last + 1) / b.pages * 100, i = $('prog').firstElementChild; i.style.width = q + '%'; $('prog').style.direction = b.rtl !== false ? 'rtl' : 'ltr'; $('stat').innerHTML = `<span>${new Date().toLocaleTimeString('ja-JP', { hour: 'numeric', minute: '2-digit' })}</span><span>${rd.last + 1} / ${b.pages}ページ・${Math.round(q)}%</span>`; }
   setInterval(() => !$('stat').hidden && bar(), 20000);
 

@@ -5,6 +5,7 @@ import { menu, readerOpt, rs, vs, ic } from './menu.js';
 
 const SB = 'https://oqtyorwlrnrcyjxiassg.supabase.co';
 const sb = supabase.createClient(SB, 'sb_publishable_5KRsDfHG07lsUL7uUr6zpQ_2ehucxbJ');
+import { log, span } from './log.js';
 const $ = id => document.getElementById(id), cfg = S.cfg;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const toast = (m, bad) => window.Motion?.toast ? Motion.toast(m, { type: bad ? 'error' : 'ok' }) : console.log(m);
@@ -78,6 +79,7 @@ let fol = null, sel = null, into = null, shown = [];
 const cov = new Map(), noCov = new Set(); let have = new Set();
 async function coverOf(id) { if (!cov.has(id)) cov.set(id, await S.get('blobs', 'c:' + id)); return cov.get(id); }
 let flt = '', fq = ''; const inF = (b, k) => !k || (k[0] === 's' && k[1] === ':') ? !k || (b.status || 'unread') === k.slice(2) : (k === 'fav' ? b.fav : k === 'bm' ? b.bm?.length : k[0] === 'g' ? b.genre === k.slice(2) : (b.tags ?? []).includes(k.slice(2)));
+const Log = log({ esc, mins, cfg, box: $('week'), cover: b => cov.get(b.id) ? `<img src="${cov.get(b.id)}" alt="">` : `<span class="nc">${esc(b.title.slice(0, 8))}</span>` });
 async function renderShelf() {
   have = new Set((await S.all('files')).map(f => f.id));
   const bs = S.books(); for (const b of bs) await coverOf(b.id);
@@ -89,8 +91,7 @@ async function renderShelf() {
     const p = pace(h), pc = (h.page + 1) / h.pages * 100;
     $('hero').innerHTML = `<div class="hero"><button class="bk" data-open="${h.id}" aria-label="続きを読む">${im(h)}</button><div><h3>${esc(h.title)}</h3><p class="sub">${esc(h.author || '')}</p>${h.question ? `<p class="q">${esc(h.question)}</p>` : ''}<div class="depth"><i style="width:${pc}%"></i>${(h.guide?.toc ?? []).map(t => toPdf(h, t.page)).filter(x => x).map(x => `<b style="left:${x / h.pages * 100}%"></b>`).join('')}</div><p class="sub">${Math.round(pc)}%・残り${p.left}ページ・このペースなら${md(p.eta)}に読了</p><div class="acts"><button class="primary" data-open="${h.id}">続きを読む</button><button data-info="${h.id}">詳細</button></div></div></div>`;
   } else $('hero').innerHTML = '';
-  const ss = S.sessions(), wk = [...Array(7)].map((_, i) => { const t = Date.now() - (6 - i) * 864e5; return { t, s: ss.filter(s => day(s.start) === day(t)).reduce((a, s) => a + s.sec, 0) }; }), mx = Math.max(600, ...wk.map(w => w.s)), tot = wk.reduce((a, w) => a + w.s, 0);
-  $('week').innerHTML = ss.length ? `<h2>この7日間<span>${mins(tot)}</span></h2><div class="week">${wk.map(w => `<div>${w.s >= 60 ? Math.round(w.s / 60) + '分' : ''}<i class="${w.s ? '' : 'z'}" style="height:${w.s ? Math.max(4, w.s / mx * 64) : 2}px"></i>${'日月火水木金土'[new Date(w.t).getDay()]}</div>`).join('')}</div>` : '';
+  Log.draw();
   const sec = (t, a, f, n = a.length) => a.length ? `<h2>${t}<span>${n}冊</span></h2><div class="grid">${a.map(b => `<button class="bk${b.fav ? ' fav' : ''}" data-info="${b.id}">${im(b)}${b.fav ? ic('heart', 1) : ''}<span>${esc(b.title)}</span><small>${have.has(b.id) ? f(b) : 'PDFはこの端末にありません'}</small></button>`).join('')}</div>` : '';
   $('lists').innerHTML = sec('読書中', rd.slice(1), b => `${Math.round((b.page + 1) / b.pages * 100)}%`) + sec('未読', un.slice(0, 6), b => `${b.pages}ページ`, un.length) + (un.length > 6 || dn.length ? `<button class="link more" data-tab="all">本棚で全部見る（${bs.length}冊）</button>` : '');
   // 本棚：全部の本を並べる
@@ -372,7 +373,7 @@ async function saveNotion(id, to, note, star, date) {
   await S.save('book', id, { noteAt: Date.now() }); return 'Book Listに保存しました';
 }
 
-const M = menu({ toast, dlg, shut, rd, api, cur: () => cur, setCur: b => { cur = b; }, pdf: () => pdf, head, ui, leave, openBook, swap, jump, guideDlg, marksDlg, noteDlg, toPdf, pace, md, mins, renderShelf, cov, firstPage: async (id, size) => { const p = await openPdf(id, size); try { return await jpeg(p, 0, 420, .8); } finally { p.destroy(); } } });
+const M = menu({ from: b => { const s = span(b); return s && !s.only ? s.a : null; }, when: b => { const s = span(b); return s && Log.say(b, s); }, toast, dlg, shut, rd, api, cur: () => cur, setCur: b => { cur = b; }, pdf: () => pdf, head, ui, leave, openBook, swap, jump, guideDlg, marksDlg, noteDlg, toPdf, pace, md, mins, renderShelf, cov, firstPage: async (id, size) => { const p = await openPdf(id, size); try { return await jpeg(p, 0, 420, .8); } finally { p.destroy(); } } });
 
 // ── 設定・ログイン ──
 async function settings() {
