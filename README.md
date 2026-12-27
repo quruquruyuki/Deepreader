@@ -5,6 +5,7 @@
 - 画面：GitHub Pages（`index.html`、`js/`、`css/`）
 - サーバー：Supabase Edge Function `deepbook`（quruquruyuki's Project）。本の検索・追加・Pointsへの追記・表紙は、Booklip の関数 `book-clip` を呼ぶ。`book-clip` の action を変えるときは Deepreader も確かめる
 - 関数 `deepbook-text`：ページの画像を文字にする（検索・コピー用、モデルは `ocr_model`）。読み取った文字は端末の中だけ
+- `js/ocr*.js`・`ocr/`：端末の中だけの文字認識（無料、初回だけ約55MB）。詳しくは `ocr/README.md`。読み取った文字は `t:本:ページ`、行の場所は `l:本:ページ` に保存
 - `js/reader.js`＝ページ移動・見開き・拡大・線、`js/menu.js`＝メニュー一式（本ごとの設定は book.v、画面の設定は localStorage `db_rs`）
 - 保存：PDFは端末の中だけ（IndexedDB）。読んだ所・線・記録は `dp_items`（1件1行のJSON、新しいほうが勝つ）
 - 名前：最初は Deepbook だった。関数名 `deepbook`、設定の app 名、端末内の保存名（IndexedDB `deepbook`、localStorage `db_`）は、記録を守るため元のまま
