@@ -26,20 +26,23 @@ export function ear(C) {
   const { $, esc, toast, dlg, shut, cfg, api, mins, ic, cover } = C, box = $('ear'), A = new Audio(); A.preload = 'auto';
   const list = () => S.audios(), hms = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
   const opt = () => ({ voice: 'Kore', tier: 'natural', rate: 1, ...cfg.get('ear', {}) }), setOpt = p => cfg.set('ear', { ...cfg.get('ear', {}), ...p });
-  const perMin = t => (t === 'light' ? 6 : 9) * (Date.now() >= Date.UTC(2027, 0, 1) ? 2 : 1) * 25 * 60 / 1e6 * 162;
+// 今月の無料枠（サーバーで数えた文字数）
+  const FREE = { natural: 1e6, light: 4e6 }, USD = { natural: 30, light: 4 }, NAME = { natural: '自然な声', light: '軽い声' }, man = n => n >= 1e5 ? `${Math.floor(n / 1e4)}万字` : n >= 1e4 ? `${(Math.floor(n / 1e3) / 10)}万字` : `${n.toLocaleString()}字`, size = cs => cs.reduce((n, c) => n + [...c.t].length, 0);
+  let Q = null; const left = t => Math.max(0, Q.free[t] - Q.used[t]), over = (t, n) => Math.max(0, Q.used[t] + n - FREE[t]) * USD[t] / 1e6 * 162;
+  const ask = async () => { Q = await api({ action: 'status' }, FN); cfg.set('ttsQ', { used: Q.used, free: Q.free, m: new Date().toISOString().slice(0, 7) }); return Q; };
   // ── 作る ──
   let job = null;
   async function say(text, o) {
     const { data } = await C.sb.auth.getSession(), t = data.session?.access_token; if (!t) throw new Error(navigator.onLine ? 'ログインし直してください（設定から）' : 'インターネットにつながっていません');
-    let r; try { r = await fetch(`${C.SB}/functions/v1/${FN}`, { method: 'POST', headers: { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'tts', text, voice: o.voice, tier: o.tier }) }); } catch { throw new Error('インターネットにつながっていません'); }
+    let r; try { r = await fetch(`${C.SB}/functions/v1/${FN}`, { method: 'POST', headers: { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'tts', text, voice: o.voice, tier: o.tier, over: !!o.over }) }); } catch { throw new Error('インターネットにつながっていません'); }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `エラー（${r.status}）`);
-    const yen = +r.headers.get('x-yen') || 0, b = await r.arrayBuffer(); C.spend(yen); return { b, yen, sec: (b.byteLength - 44) / 48000 };
+    const yen = +r.headers.get('x-yen') || 0, u = +r.headers.get('x-used'); if (u && Q) Q.used[o.tier] = u; const b = await r.arrayBuffer(); C.spend(yen); return { b, yen, sec: (b.byteLength - 44) / 48000 };
   }
   const hash = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(s)))].map(x => x.toString(16).padStart(2, '0')).join('');
   // 途中で止まっても、作った分は取っておいて続きから
   async function part(text, o) {
-    const key = 'w:' + await hash([o.voice, o.tier, text].join('|')), had = await S.get('blobs', key); if (had) return { b: had, yen: 0, sec: (had.byteLength - 44) / 48000 };
-    let r; for (let n = 0; ; n++) { try { r = await say(text, o); if (r.sec < text.length / 14 && text.length > 40) throw new Error('音声が途中で切れました'); break; } catch (e) { if (n >= 2 || /ログイン|つながって/.test(e.message)) throw e; await wait(3000 * (n + 1)); } }
+    const key = 'w:' + await hash(['g', o.voice, o.tier, text].join('|')), had = await S.get('blobs', key); if (had) return { b: had, yen: 0, sec: (had.byteLength - 44) / 48000 };
+    let r; for (let n = 0; ; n++) { try { r = await say(text, o); if (r.sec < text.length / 14 && text.length > 40) throw new Error('音声が途中で切れました'); break; } catch (e) { if (n >= 2 || /ログイン|つながって|無料枠|鍵|支払い|有効/.test(e.message)) throw e; await wait(3000 * (n + 1)); } }
     await S.put('blobs', r.b, key).catch(() => {}); return r;
   }
   async function make(b, ch, pages, o) {
@@ -51,7 +54,7 @@ export function ear(C) {
       for (let i = 0; i < cs.length; i++) { get(i); get(i + 1); const r = await get(i); jobs.delete(i); for (const [f, p] of cs[i].at) marks.push([p, Math.round((sec + f * r.sec) * 10) / 10]); sec += r.sec + .3; yen += r.yen; await put({ wav: r.b.slice(0) }); job.n = i + 1; show(); }
       const { mp3 } = await put({ end: 1 }), id = S.newId();
       await S.put('blobs', mp3, 'a:' + id); await S.save('audio', id, { book: b.id, bt: b.title, title: ch.title, from: ch.a, to: ch.z, sec: Math.round(sec), size: mp3.byteLength, marks, voice: o.voice, tier: o.tier, at: Date.now(), pos: 0, up: false });
-      await S.del('blobs', IDBKeyRange.bound('w:', 'w:\uffff')); job = null; await upload(id).catch(e => toast('音声はできましたが、iPhoneへ送れていません。ホームから送り直せます', 1)); toast(`「${ch.title}」の音声ができました（約${yen.toFixed(0)}円）`); show(); return id;
+      await S.del('blobs', IDBKeyRange.bound('w:', 'w:\uffff')); job = null; await upload(id).catch(e => toast('音声はできましたが、iPhoneへ送れていません。ホームから送り直せます', 1)); toast(`「${ch.title}」の音声ができました${yen >= 1 ? `（約${yen.toFixed(0)}円）` : ''}`); const us = Q && Q.used[o.tier] / FREE[o.tier]; if (us >= .8) setTimeout(() => toast(`${NAME[o.tier]}の無料枠を、今月${Math.round(us * 100)}%使いました`, 1), 3500); show(); return id;
     } catch (e) { job = { ...job, err: e.message }; show(); throw e; } finally { w.terminate(); lock?.release().catch(() => {}); }
   }
   async function upload(id) {
@@ -59,27 +62,37 @@ export function ear(C) {
     const r = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'audio/mpeg', 'x-upsert': 'true' }, body: new Blob([d], { type: 'audio/mpeg' }) }); if (!r.ok) throw new Error('送れませんでした'); await S.save('audio', id, { up: true }); C.sync();
   }
   // ── 作る画面 ──
+  function quota(n, o) {
+    const e = $('eQ'); if (!e) return; if (!Q) return void (e.textContent = '今月の無料枠を調べています…'); if (!Q.ready) { e.className = 'err'; e.textContent = 'まだ使えません：' + Q.why; return; }
+    e.className = n > left(o.tier) ? 'err' : 'sub'; e.textContent = `${NAME[o.tier]}の今月の無料枠：あと${man(left(o.tier))}${n > left(o.tier) ? '。この所を作ると超えます' : ''}`;
+  }
+  // 無料枠を超えるとき。どうするかを選んでもらう（選ばなければ作らない）
+  const overDlg = (n, o) => new Promise(ok => {
+    const t = o.tier, alt = t === 'natural' && n <= left('light'), y = Math.max(1, Math.round(over(t, n))); let v = null;
+    dlg('無料枠を超えます', `<p>${NAME[t]}の今月の無料枠は、あと${man(left(t))}です。この所は${man(n)}あるので、超えてしまいます。</p><div class="acts">${alt ? '<button class="primary" data-q="light">軽い声で作る（無料枠の中）</button>' : ''}<button data-q="over">超えた分を払って作る（約${y}円）</button><button data-q="no">やめる</button></div><p class="sub">無料枠は毎月もどります。</p>`, () => ok(v)).onclick = e => { const q = e.target.dataset.q; if (!q) return; v = q === 'no' ? null : q; shut(); };
+  });
   async function makeDlg() {
     const b = C.book(), P = C.pdf(); if (job && !job.err) return dlg('耳で聞く', `<p>「${esc(job.title)}」の音声を作っています（${job.n} / ${job.all}）。終わってから、次の章を作れます。</p>`);
     const rd = C.rd, toc = (await C.toc()).filter(x => x.p != null).sort((x, y) => x.p - y.p), lv = toc.length ? Math.min(...toc.map(x => x.d)) : 0, mk = (l, a, z) => ({ title: l, a, z: Math.min(b.pages - 1, z) }), end = (i, f) => { const n = toc.slice(i + 1).find(x => x.p > toc[i].p && f(x)); return (n ? n.p : b.pages) - 1; };
     const chs = [...toc.map((x, i) => ({ ...mk(x.title, x.p, end(i, y => y.d <= x.d)), d: x.d - lv })), ...[10, 20].map(n => ({ ...mk(`${rd.cur + 1}ページから${n}ページ分`, rd.cur, rd.cur + n - 1), d: 0 }))]; let sel = chs.findLastIndex((c, i) => i < toc.length && c.a <= rd.last && c.z >= rd.cur); if (sel < 0) sel = toc.length;
-    const T = await S.texts(b.id), draw = () => {
-      const o = opt(), c = chs[sel]; let n = 0, k = 0; for (let i = c.a; i <= c.z; i++) if (T.has(i)) { n += T.get(i).length; k++; } const N = c.z - c.a + 1, len = k ? n / k * N : N * 550, m = len / CPS / 60, made = list().find(x => x.book === b.id && x.from === c.a && x.to === c.z);
+    let est = 0; const T = await S.texts(b.id), draw = () => {
+      const o = opt(), c = chs[sel]; let n = 0, k = 0; for (let i = c.a; i <= c.z; i++) if (T.has(i)) { n += T.get(i).length; k++; } const N = c.z - c.a + 1, len = k ? n / k * N : N * 550, m = len / CPS / 60, _ = est = len, made = list().find(x => x.book === b.id && x.from === c.a && x.to === c.z);
       dlg('耳で聞く', `<label>音声にする所<select id="eC">${chs.map((x, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${'　'.repeat(x.d)}${esc(x.title)}（${x.a + 1}〜${x.z + 1}）</option>`).join('')}</select></label>
-        <h3>声</h3><div class="seg">${[['Kore', '女性'], ['Charon', '男性']].map(([v, l]) => `<button data-v="${v}" class="${o.voice === v ? 'on' : ''}">${l}</button>`).join('')}</div><div class="seg" style="margin-top:8px">${[['natural', '自然な声'], ['light', '軽い声（安い）']].map(([v, l]) => `<button data-t2="${v}" class="${o.tier === v ? 'on' : ''}">${l}</button>`).join('')}</div>
-        <div class="acts"><button data-k="try">出だしだけ試しに聞く（約${Math.max(1, Math.round(perMin(o.tier) * .6))}円）</button></div><div id="eT"></div>
-        <p>${N}ページ・聞くと約${Math.max(1, Math.round(m))}分・約${Math.max(1, Math.round(m * perMin(o.tier)))}円</p>${made ? '<p class="sub">この所の音声は、もう作ってあります。</p>' : ''}<p class="sub">文字をAI（Gemini）に送って声にします。作っている間は、アプリを開いたままにしてください。本は読んでいて大丈夫です。</p><p class="err" id="eE"></p><div class="acts"><button class="primary" data-k="go">この所を音声にする</button></div>`);
+        <h3>声</h3><div class="seg">${[['Kore', '女性'], ['Charon', '男性']].map(([v, l]) => `<button data-v="${v}" class="${o.voice === v ? 'on' : ''}">${l}</button>`).join('')}</div><div class="seg" style="margin-top:8px">${[['natural', '自然な声'], ['light', '軽い声']].map(([v, l]) => `<button data-t2="${v}" class="${o.tier === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+        <div class="acts"><button data-k="try">出だしだけ試しに聞く</button></div><div id="eT"></div>
+        <p>${N}ページ・聞くと約${Math.max(1, Math.round(m))}分・約${man(Math.round(len))}</p><p id="eQ" class="sub"></p>${made ? '<p class="sub">この所の音声は、もう作ってあります。</p>' : ''}<p class="sub">文字をGoogleに送って声にします。作っている間は、アプリを開いたままにしてください。本は読んでいて大丈夫です。</p><p class="err" id="eE"></p><div class="acts"><button class="primary" data-k="go">この所を音声にする</button></div>`); quota(len, o);
       $('eC').onchange = e => { sel = +e.target.value; draw(); };
       $('dBody').onclick = async e => {
         const t = e.target.closest('button'); if (!t) return; if (t.dataset.v) { setOpt({ voice: t.dataset.v }); return draw(); } if (t.dataset.t2) { setOpt({ tier: t.dataset.t2 }); return draw(); } const c = chs[sel], o = opt(), k = t.dataset.k; if (!k) return;
         t.disabled = true; const say2 = s => { if ($('eE')) { $('eE').className = 'sub'; $('eE').textContent = s; } }, bad = x => { t.disabled = false; if ($('eE')) { $('eE').className = 'err'; $('eE').textContent = x.message; } else toast(x.message, 1); };
         try {
+          if (!Q) await ask(); if (!Q.ready) throw new Error('まだ使えません：' + Q.why);
           const read = async (a, z) => { const o = []; for (let i = a; i <= z; i++) { if (C.pdf() !== P) throw new Error('本が閉じられたので、やめました'); say2(`文字を読んでいます（${i - a + 1} / ${z - a + 1}）`); o.push(await C.need(i, s => say2(`${i - a + 1} / ${z - a + 1}ページ目：${s}`))); } return o; };
           if (k === 'try') { let ps = [], cs = []; for (let i = c.a; i <= Math.min(c.z, c.a + 4) && !cs.length; i++) { ps.push(...await read(i, i)); cs = chunks(clean(ps), 180); } if (!cs.length) throw new Error('出だしに読み上げる文字がありませんでした'); say2('声を作っています…'); const r = await part(cs[0].t, o); if (!$('eT')) return; A.pause(); $('eT').innerHTML = `<audio controls src="${URL.createObjectURL(new Blob([r.b], { type: 'audio/wav' }))}"></audio>`; $('eT').firstChild.play().catch(() => {}); say2(''); t.disabled = false; }
-          if (k === 'go') { const ps = await read(c.a, c.z); if (!$('eE')) return; shut(); toast('音声を作り始めました'); make(b, c, ps, o).catch(x => toast('音声を作れませんでした：' + x.message, 1)); }
+          if (k === 'go') { const ps = await read(c.a, c.z); if (!$('eE')) return; const n = size(chunks(clean(ps))); let O = o; if (n > left(o.tier)) { shut(); const v = await overDlg(n, o); if (!v) return; O = v === 'light' ? { ...o, tier: 'light' } : { ...o, over: true }; } else shut(); toast('音声を作り始めました'); make(b, c, ps, O).catch(x => toast('音声を作れませんでした：' + x.message, 1)); }
         } catch (x) { bad(x); }
       };
-    }; draw();
+    }; draw(); ask().then(() => { if ($('eQ') && $('eC')) quota(est, opt()); }, e => { if ($('eQ')) { $('eQ').className = 'err'; $('eQ').textContent = e.message; } });
   }
   // ── 聞く ──
   let now = null, url = null, heard = null, tick = 0; const has = new Set(), getting = new Set();
