@@ -27,7 +27,7 @@ export function ear(C) {
   const list = () => S.audios(), hms = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
   const opt = () => ({ voice: 'Kore', tier: 'natural', rate: 1, ...cfg.get('ear', {}) }), setOpt = p => cfg.set('ear', { ...cfg.get('ear', {}), ...p });
 // 今月の無料枠（サーバーで数えた文字数）
-  const FREE = { natural: 1e6, light: 4e6 }, USD = { natural: 30, light: 4 }, NAME = { natural: '自然な声', light: '軽い声' }, man = n => n >= 1e5 ? `${Math.floor(n / 1e4)}万字` : n >= 1e4 ? `${(Math.floor(n / 1e3) / 10)}万字` : `${n.toLocaleString()}字`, size = cs => cs.reduce((n, c) => n + [...c.t].length, 0);
+  const FREE = { natural: 1e6, light: 4e6 }, USD = { natural: 30, light: 4 }, NAME = { natural: '自然な声', light: '軽い声' }, man = n => n >= 1e6 ? `${Math.floor(n / 1e4)}万字` : n >= 1e4 ? `${(Math.floor(n / 1e3) / 10)}万字` : `${n.toLocaleString()}字`, size = cs => cs.reduce((n, c) => n + [...c.t].length, 0);
   let Q = null; const left = t => Math.max(0, Q.free[t] - Q.used[t]), over = (t, n) => Math.max(0, Q.used[t] + n - FREE[t]) * USD[t] / 1e6 * 162;
   const ask = async () => { Q = await api({ action: 'status' }, FN); cfg.set('ttsQ', { used: Q.used, free: Q.free, m: new Date().toISOString().slice(0, 7) }); return Q; };
   // ── 作る ──
@@ -64,7 +64,7 @@ export function ear(C) {
   // ── 作る画面 ──
   function quota(n, o) {
     const e = $('eQ'); if (!e) return; if (!Q) return void (e.textContent = '今月の無料枠を調べています…'); if (!Q.ready) { e.className = 'err'; e.textContent = 'まだ使えません：' + Q.why; return; }
-    e.className = n > left(o.tier) ? 'err' : 'sub'; e.textContent = `${NAME[o.tier]}の今月の無料枠：あと${man(left(o.tier))}${n > left(o.tier) ? '。この所を作ると超えます' : ''}`;
+    e.className = n > left(o.tier) ? 'err' : 'sub'; e.textContent = `${NAME[o.tier]}の無料枠：今月 ${man(Q.used[o.tier])}使用・あと${man(left(o.tier))}${n > left(o.tier) ? '。この所を作ると超えます' : ''}`;
   }
   // 無料枠を超えるとき。どうするかを選んでもらう（選ばなければ作らない）
   const overDlg = (n, o) => new Promise(ok => {
