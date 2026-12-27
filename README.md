@@ -11,5 +11,6 @@
 - 名前：最初は Deepbook だった。関数名 `deepbook`、設定の app 名、端末内の保存名（IndexedDB `deepbook`、localStorage `db_`）は、記録を守るため元のまま
 - シークレット：ALLOWED_EMAIL / ANTHROPIC_API_KEY / NOTION_API_KEY
 - モデル：`app_settings`（app = deepbook）の `guide_model`（目次）/ `read_model`（線の文字）/ `note_model`（ノート）
+- 本棚：`img/shelf-*.jpg`（自作の木目。1段の高さは css の `--rh`）。フォルダは `dp_items` の kind = folder、本は `book.folder` にフォルダのidを持つ（1段だけ、入れ子なし）
 - 全アプリ共通の動き `/motion/` を読み込む（読む画面は `data-m-off`）
 - ファイルを足したら `sw.js` の FILES と V（版）も直す
