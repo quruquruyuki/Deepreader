@@ -1,4 +1,5 @@
 // 読む画面のメニュー一式：本ごとの設定、目次・しおり・線の一覧、検索、文字認識、本の情報、読書画面の設定
+import { join } from './ocr-core.js';
 import * as S from './store.js';
 import { jpeg, draw, free, pageText, textLayer, textBoxes } from './pdf.js';
 import * as O from './ocr.js';
@@ -220,7 +221,7 @@ export function menu(C) {
     const say = s => { const p = w.querySelector('.lb p'); if (p) p.textContent = s; };
     const read = async () => { const b = w.querySelector('[data-k=read]'); if (!b || b.disabled) return; b.disabled = true; try { while (scan.length) { const { q, i, c } = scan[0]; await readPage(i, 'here', say); const a = await S.getLines(id, i); if (live !== w) return; overlay(q, c, a); scan.shift(); } b.remove(); say(w.querySelector('.ol span,.textLayer span') ? '文字を長押しすると選べます' : 'このページに文字はありませんでした'); } catch (e) { b.disabled = false; say(e.message); } };
     // 行の折り返しは、コピーするときにつなげる
-    w.addEventListener('copy', e => { const s = getSelection(); if (!s.rangeCount || !w.querySelector('.ol')) return; const f = s.getRangeAt(0).cloneContents(), a = [...f.querySelectorAll('span')]; if (a.length < 2) return; e.clipboardData.setData('text/plain', a.map((x, i) => x.textContent + (x.dataset.e === '1' && i < a.length - 1 ? '\n' : '')).join('')); e.preventDefault(); });
+    w.addEventListener('copy', e => { const s = getSelection(); if (!s.rangeCount || !w.querySelector('.ol')) return; const f = s.getRangeAt(0).cloneContents(), a = [...f.querySelectorAll('span')]; if (a.length < 2) return; e.clipboardData.setData('text/plain', join(a.map(x => ({ t: x.textContent, e: x.dataset.e === '1' })))); e.preventDefault(); });
     w.addEventListener('click', async e => { const k = e.target.dataset.k; if (k === 'read') read(); if (k === 'end') endLive(); if (k === 'open') { endLive(); textDlg(); } if (k === 'copy') { const t = e.target; t.disabled = true; t.textContent = '読み取り中…'; try { const s = await unitText(say); await copy(s); } catch (x) { toast(x.message, 1); } t.disabled = false; t.textContent = 'すべてコピー'; } });
     if (ready) read();
   }
@@ -313,7 +314,7 @@ export function menu(C) {
   apply();
   // 1ページ分の文字（あれば行の場所も）。なければその場で読み取る
   async function need(i, say) {
-    const P = C.pdf(), id = book().id, own = await pageText(P, i).catch(() => ''); if (own.length > 5) return { p: i, text: own }; let t = (T?.id === id ? T.map : await S.texts(id)).get(i); if (t == null) t = await readPage(i, 'here', say); return { p: i, text: t, lines: await S.getLines(id, i) };
+    const P = C.pdf(), id = book().id, own = await pageText(P, i).catch(() => ''); if (own.length > 5) return { p: i, text: own, boxes: await textBoxes(P, i).catch(() => null) }; let t = (T?.id === id ? T.map : await S.texts(id)).get(i); if (t == null) t = await readPage(i, 'here', say); return { p: i, text: t, lines: await S.getLines(id, i) };
   }
   // 読み取りずみの文字と場所だけを返す（新しく読み取りはしない）
   async function peek(i) {

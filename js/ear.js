@@ -7,15 +7,22 @@ const NUM = /^[\s\-–—―・.,．、|()（）]*(?:[0-9０-９]{1,4}|[ivxlcIVX
 // ページの文字から、読み上げないもの（ページ番号・柱・ふりがな）を外す
 export function clean(pages) {
   const k = s => s.replace(/[\s0-9０-９〇一二三四五六七八九十]/g, ''), seen = new Map(), edge = l => l.y < .1 || l.y + l.h > .9 || l.x < .06 || l.x + l.w > .94;
-  for (const p of pages) for (const t of new Set((p.lines ? p.lines.filter(edge).map(l => l.t) : [p.text.split('\n')[0], p.text.split('\n').at(-1)]).map(k).filter(Boolean))) seen.set(t, (seen.get(t) || 0) + 1);
+  for (const p of pages) for (const t of new Set((p.lines || p.boxes?.length ? (p.lines ?? rows(p.boxes)).filter(edge).map(l => l.t) : [p.text.split('\n')[0], p.text.split('\n').at(-1)]).map(k).filter(Boolean))) seen.set(t, (seen.get(t) || 0) + 1);
   return pages.map(p => {
     let s, Ls = p.boxes ?? null;
+    if (!p.lines && p.boxes?.length) p = { ...p, lines: rows(p.boxes) };
     if (p.lines) {
-      const th = p.lines.map(l => Math.min(l.w * .7, l.h)).sort((a, b) => a - b)[p.lines.length >> 1] || 0, V = p.lines.reduce((n, l) => n + (l.h > l.w * .7 ? l.t.length : -l.t.length), 0) > 0;
-      const L = p.lines.filter(l => !(edge(l) && (NUM.test(l.t) || seen.get(k(l.t)) > 1 || (V && l.w * .7 > l.h * 1.5 && l.t.length < 30))) && !(l.t.length < 9 && Math.min(l.w * .7, l.h) < th * .55)); ends(L, V); Ls = L; s = L.map((l, i) => l.t + (l.end && i < L.length - 1 ? '\n' : /[A-Za-z0-9,.]$/.test(l.t) ? ' ' : '')).join('');
+      const th = p.lines.map(l => Math.min(l.w * .7, l.h)).sort((a, b) => a - b)[p.lines.length >> 1] || 0, V = p.lines.reduce((n, l) => n + ((l.v ?? l.h > l.w * .7) ? l.t.length : -l.t.length), 0) > 0;
+      const L = p.lines.filter(l => !(edge(l) && (NUM.test(l.t) || seen.get(k(l.t)) > 1 || (V && l.w * .7 > l.h * 1.5 && l.t.length < 30))) && !(l.t.length < 9 && Math.min(l.w * .7, l.h) < th * .55)); ends(L, V); Ls = L[0]?.bs ? L.flatMap(l => l.bs) : L; s = L.map((l, i) => l.t + (l.end && i < L.length - 1 ? '\n' : /[A-Za-z0-9,.]$/.test(l.t) ? ' ' : '')).join('');
     } else { const a = p.text.split('\n').map(x => x.trim()).filter(Boolean); while (a.length && (NUM.test(a[0]) || seen.get(k(a[0])) > 1 && a[0].length < 30)) a.shift(); while (a.length && (NUM.test(a.at(-1)) || seen.get(k(a.at(-1))) > 1 && a.at(-1).length < 30)) a.pop(); s = a.join('\n'); }
     s = s.replace(/https?:\/\/\S+/g, '').replace(/[※†‡＊]\s*\d*/g, '').replace(/[ \t　]+/g, ' ').trim(); return { p: p.p, t: s.replace(/\s/g, '').length < 12 ? '' : s, L: Ls };
   });
+}
+// 文字入りPDFのこまかい文字のまとまりを、行にまとめる
+function rows(b) {
+  const o = [], S = l => l.v ? { m: l.x + l.w / 2, t: l.w * .7, a: l.y, z: l.y + l.h } : { m: l.y + l.h / 2, t: l.h, a: l.x, z: l.x + l.w };
+  for (const x of b) { const q = o.at(-1), s = S(x), r = q && S(q), last = q && S(q.bs.at(-1)); if (q && !!q.v === !!x.v && Math.abs(s.m - last.m) < Math.max(s.t, last.t) * .6 && s.a > last.a - last.t * .5 && s.a < r.z + last.t * 2.5) { q.t += (s.a - r.z > last.t * .15 && /[!-~]$/.test(q.t) && /^[!-~]/.test(x.t) ? ' ' : '') + x.t; const X = Math.max(q.x + q.w, x.x + x.w), Y = Math.max(q.y + q.h, x.y + x.h); q.x = Math.min(q.x, x.x); q.y = Math.min(q.y, x.y); q.w = X - q.x; q.h = Y - q.y; q.bs.push(x); } else o.push({ ...x, bs: [x] }); }
+  return o;
 }
 // 文の切れ目で分ける。どのページの文字かも残す
 export function chunks(pages, max = 420) {

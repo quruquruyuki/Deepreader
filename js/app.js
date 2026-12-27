@@ -1,5 +1,5 @@
 import * as S from './store.js';
-import { openPdf, draw, free, jpeg, findCrop } from './pdf.js';
+import { openPdf, draw, free, jpeg, findCrop, findDir } from './pdf.js';
 import { Reader, cropMark } from './reader.js';
 import { menu, readerOpt, rs, vs, ic } from './menu.js';
 
@@ -217,6 +217,7 @@ async function openBook(id, auto = false) {
   try {
     pdf = await openPdf(id, f.size); $('rRange').max = pdf.numPages - 1;
     if (cur.crop === undefined) { const c = await findCrop(pdf).catch(() => null); await S.save('book', id, { crop: c }); cur = S.book(id); }
+    if (cur.dir === undefined && !cur.rtlSet) { const v = await findDir(pdf).catch(() => null), was = cur.rtl !== false; await S.save('book', id, { dir: v, ...(v === null ? {} : { rtl: v }) }); cur = S.book(id); if (v !== null && v !== was) { head(); M.tools(); if (cur.status !== 'unread') setTimeout(() => cur?.id === id && toast(v ? '縦書きの本なので、左へ進む向きにしました' : '横書きの本なので、右へ進む向きにしました'), auto ? 4500 : 1500); } }
     const fresh = !cur.guide && cur.status === 'unread';
     await rd.load(pdf, { page: cur.page, ...readerOpt(cur), sizes: await S.get('blobs', 's:' + id) });
     { const P = pdf; if (!rd.sizes[cur.pages - 1]) rd.scan().then(z => z && P === pdf && S.put('blobs', z, 's:' + id)).catch(() => {}); }
@@ -270,7 +271,7 @@ async function makeGuide(id) {
   const pages = []; for (const i of [...ix].sort((a, b) => a - b)) { if (P !== pdf) throw new Error('本を閉じたので止めました'); pages.push({ n: i + 1, img: (await jpeg(P, i, 850, .7)).split(',')[1] }); }
   const { guide } = await api({ action: 'guide', fileName: S.book(id).file, total: n, pages }), b = S.book(id);
   guide.toc ??= []; guide.first = (guide.first ?? []).filter(f => guide.toc[f.index]); guide.questions ??= [];
-  await S.save('book', id, { guide, ...(guide.title && !b.titleSet ? { title: guide.title, titleSet: true } : {}), ...(guide.author ? { author: guide.author } : {}), ...(b.rtlSet ? {} : { rtl: !!guide.vertical }) });
+  await S.save('book', id, { guide, ...(guide.title && !b.titleSet ? { title: guide.title, titleSet: true } : {}), ...(guide.author ? { author: guide.author } : {}), ...(b.rtlSet || b.dir != null ? {} : { rtl: !!guide.vertical }) });
   if (cur?.id === id) { cur = S.book(id); head(); rd.repaint(); M.tools(); if (rd.rtl !== (cur.rtl !== false)) rd.set(readerOpt(cur)); }
 }
 function guideDlg(auto) {

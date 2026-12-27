@@ -36,13 +36,21 @@ export class Ocr {
   }
   // 長い行を一度に読むと、途中を飛ばしたり同じ言葉をくり返したりすることがある。19字くらいに切って読むと、ほぼ起きない（試験：6158字で誤り13字）
   async read(im, a) {
-    const th = Math.min(a.w, a.h), one = p => this.one('r30', 256, im, p), len = s => [...s].reduce((n, c) => n + (c < '\x7f' ? .55 : 1), 0), k = Math.ceil(Math.max(a.w, a.h) / th / 19); let s = '';
+    const th = Math.min(a.w, a.h), one = p => this.one('r30', 256, im, p), len = s => [...s].reduce((n, c) => n + (c < '\x7f' ? .55 : 1), 0), k = Math.ceil(Math.max(a.w, a.h) / th / 19); let s = '', en = a.w > a.h * 6;
     for (const p of k < 2 ? [a] : this.cut(im, a, k)) {
-      let t = await one(p); const e = Math.max(p.w, p.h) / th, n = len(t);
+      let t = await one(p); en &&= latin(t); const e = Math.max(p.w, p.h) / th, n = len(t);
       if (e > 6 && (n < e * .8 || n > e * 1.7 || /(.{3,})\1\1/.test(t))) { t = ''; for (const q of this.cut(im, p, 2)) t += await one(q); }
       s += t;
     }
-    return s;
+    return en && s ? this.words(im, a, one) : s;
+  }
+  // 英文の行。字が細かくて一度に読める数を超えやすいので、単語の間で短く切って読む
+  async words(im, a, one) {
+    const n = a.w, m = a.h, d = im.data, r = new Float32Array(n + 1), g = Math.max(3, Math.round(m * .14)); let lo = 1e9, hi = 0;
+    const col = new Float32Array(n); for (let i = 0; i < n; i++) { let z = 255; for (let j = Math.round(m * .12); j < m * .88; j++) z = Math.min(z, d[((a.y + j) * im.width + a.x + i) * 4 + 1]); col[i] = z; lo = Math.min(lo, z); hi = Math.max(hi, z); }
+    const th = lo + (hi - lo) * .62, gap = []; let s = -1; for (let i = 0; i <= n; i++) { if (i < n && col[i] > th) { if (s < 0) s = i; } else if (s >= 0) { if (i - s >= g && s > 0 && i < n) gap.push({ x: (s + i) >> 1, w: i - s }); s = -1; } }
+    const k = Math.max(1, Math.round(n / m / 6)), c = [0]; for (let i = 1; i < k; i++) { const t = n * i / k, near = gap.filter(q => Math.abs(q.x - t) < n / k * .48 && q.x > c.at(-1) + m).sort((x, y) => (Math.abs(x.x - t) - x.w * 2) - (Math.abs(y.x - t) - y.w * 2))[0]; if (near) c.push(near.x); }
+    c.push(n); const o = []; for (let i = 1; i < c.length; i++) o.push((await one({ ...a, x: a.x + c[i - 1], w: c[i] - c[i - 1] })).trim()); return o.filter(Boolean).join(' ');
   }
   async page(im, tick) {
     const a = order(await this.find(im)); let i = 0;
@@ -50,6 +58,7 @@ export class Ocr {
     return a.filter(l => l.t.trim()).map(l => ({ x: l.x / im.width, y: l.y / im.height, w: l.w / im.width, h: l.h / im.height, t: l.t, e: l.end ? 1 : 0 }));
   }
 }
+const latin = t => t.length > 12 && t.replace(/[^A-Za-z]/g, '').length > t.replace(/\s/g, '').length * .7;
 // 読む順にならべる。縦書きは段ごとに右から左、横書きは段組ごとに上から下
 export function order(a) {
   if (a.length < 2) return a;
@@ -75,4 +84,4 @@ export function ends(a, V) {
     a[i].end = !n || x.Q < lo - (lo - hi) * .08;
   });
 }
-export const join = a => a.map(l => l.t + (l.e ? '\n' : /[A-Za-z0-9,.]$/.test(l.t) ? ' ' : '')).join('').trim();
+export const join = a => a.map(l => l.t + (l.e ? '\n' : /[A-Za-z0-9,.;:!?)-]$/.test(l.t) ? ' ' : '')).join('').replace(/([a-z])- ?(?=[a-z])/g, (m, c, i, s) => s[i + 2] === ' ' ? c : m).replace(/ (?=[^\x00-\x7f])/g, '').trim();

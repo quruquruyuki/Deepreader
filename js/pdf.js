@@ -51,6 +51,31 @@ export async function findCrop(pdf) {
   return (o.r - o.l) * (o.b - o.t) > .95 ? null : o;
 }
 
+// 縦書きか横書きか。行と行のあいだの白い帯が、縦に通っているか横に通っているかで見分ける。1 = 縦、-1 = 横、0 = 分からない
+export function inkDir(d, w, h) {
+  const N = 5, K = new Uint8Array(w * h), H = new Uint32Array(256); for (let i = 0; i < K.length; i++) { const v = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) >> 8; K[i] = v; H[v]++; }
+  let paper = 255, n = 0; while (paper > 0 && (n += H[paper]) < K.length * .4) paper--; const cut = Math.min(paper * .72, 190); let V = 0, Y = 0;
+  for (let ty = 0; ty < N; ty++) for (let tx = 0; tx < N; tx++) {
+    const x0 = Math.round(w * (.1 + .8 * tx / N)), x1 = Math.round(w * (.1 + .8 * (tx + 1) / N)), y0 = Math.round(h * (.1 + .8 * ty / N)), y1 = Math.round(h * (.1 + .8 * (ty + 1) / N)), c = new Uint16Array(x1 - x0), r = new Uint16Array(y1 - y0); let ink = 0;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (K[y * w + x] < cut) { c[x - x0]++; r[y - y0]++; ink++; }
+    const all = (x1 - x0) * (y1 - y0); if (ink < all * .03 || ink > all * .4) continue;      // 白い所と、写真や塗りつぶしは見ない
+    const gap = (a, m) => a.reduce((s, v) => s + (v <= m * .015 ? 1 : 0), 0) / a.length, gc = gap(c, y1 - y0), gr = gap(r, x1 - x0); if (Math.abs(gc - gr) > .08) gc > gr ? V++ : Y++;
+  }
+  return V + Y < 3 ? 0 : V > Y * 2 ? 1 : Y > V * 2 ? -1 : 0;
+}
+// 本ぜんたいの向き。縦書き true、横書き false、分からない null
+export async function findDir(pdf) {
+  const n = pdf.numPages; let s = 0, seen = new Set();
+  for (const f of [.3, .5, .7, .2, .41, .61, .8, .9]) {
+    const i = Math.min(n - 1, Math.round(n * f)); if (i < 1 || seen.has(i)) continue; seen.add(i); let q = 0;
+    const b = await textBoxes(pdf, i).catch(() => []), c = b.reduce((a, x) => a + [...x.t].length, 0);
+    if (c > 60) { const v = b.reduce((a, x) => a + (x.v ? [...x.t].length : 0), 0); q = v > c * .6 ? 1 : v < c * .4 ? -1 : 0; }
+    else { const cv = await draw(pdf, i, 700), d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; q = inkDir(d, cv.width, cv.height); free(cv); }
+    s += q; if (Math.abs(s) >= 3) break;
+  }
+  return Math.abs(s) >= 2 || (seen.size < 3 && s) ? s > 0 : null;
+}
+
 // 輪郭をくっきりさせる
 export function sharpen(cv) {
   const w = cv.width, h = cv.height, g = cv.getContext('2d'), im = g.getImageData(0, 0, w, h), d = im.data, L = new Uint8Array(w * h);
@@ -63,7 +88,7 @@ export function sharpen(cv) {
 const FORM = Object.fromEntries([...'︐︑︒︓︔︕︖︗︘︙︱︳︵︶︷︸︹︺︻︼︽︾︿﹀﹁﹂﹃﹄﹇﹈'].map((c, i) => [c, [...'，、。：；！？〖〗…—＿（）｛｝〔〕【】《》〈〉「」『』［］'][i]]));
 export const plain = s => s.replace(/[\u2e80-\u2fdf\ufe10-\ufe19\ufe30-\ufe48]/g, c => { const n = FORM[c] ?? c.normalize('NFKC'); return n.length === 1 ? n : c; });
 export async function pageText(pdf, i) {
-  const t = await (await pdf.getPage(i + 1)).getTextContent(); return plain(t.items.map(x => (x.str ?? '') + (x.hasEOL ? '\n' : '')).join('').replace(/([^\x00-\x7f])\s*\n\s*(?=[^\x00-\x7f])/g, '$1').trim());   // 日本語の行の折り返しはつなげる
+  const t = await (await pdf.getPage(i + 1)).getTextContent(); return plain(t.items.map(x => (x.str ?? '') + (x.hasEOL ? '\n' : '')).join('').replace(/([^\x00-\x7f])\s*\n\s*(?=\S)|(\S)\s*\n\s*(?=[^\x00-\x7f])/g, '$1$2').replace(/([a-z])-\n(?=[a-z])/g, '$1').trim());   // 日本語の行の折り返しはつなげる
 }
 // 文字入りPDFの、文字のまとまりごとの場所（ページに対する割合）
 export async function textBoxes(pdf, i) {
