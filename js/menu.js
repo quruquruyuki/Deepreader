@@ -1,8 +1,9 @@
 // 読む画面のメニュー一式：本ごとの設定、目次・しおり・線の一覧、検索、文字認識、本の情報、読書画面の設定
 import { join } from './ocr-core.js';
 import * as S from './store.js';
-import { jpeg, draw, free, pageText, textLayer, textBoxes } from './pdf.js';
+import { jpeg, draw, free, pageText, textLayer, textBoxes, openPdf } from './pdf.js';
 import * as O from './ocr.js';
+import * as Isbn from './isbn.js';
 const $ = id => document.getElementById(id), cfg = S.cfg;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const wait = ms => new Promise(ok => setTimeout(ok, ms));
@@ -26,9 +27,9 @@ export const ic = (n, fill) => `<svg class="ic" viewBox="0 0 24 24" fill="${fill
 
 // ── 設定の初期値 ──
 const V = { gap: 0, fit: 'all', margin: 0, cover: true, axis: 'x', fx: 'scroll', bg: 'white', draw: 'pdf', f: {}, con: 1.2, bri: 1 };
-const RS = { edge: 'turn', dbl: 'zoom', up: 'close', three: 'book', scope: 'all', navEnd: false, stat: false, prog: false, tools: true, live: true, bm: true, shadow: false, art: true, ocr: 'here', blk: true, auto: true, copy: true, autoBlank: false, keyLR: 'look', keyUD: true, keySp: true };
+const RS = { edge: 'turn', dbl: 'zoom', up: 'close', three: 'book', scope: 'all', navEnd: false, stat: false, prog: false, tools: true, live: true, bm: true, shadow: false, art: true, ocr: 'here', blk: true, auto: true, guide: true, isbn: true, copy: true, autoBlank: false, keyLR: 'look', keyUD: true, keySp: true };
 export const rs = () => ({ ...RS, ...cfg.get('rs', {}) });
-const setRs = p => cfg.set('rs', { ...cfg.get('rs', {}), ...p });
+export const setRs = p => cfg.set('rs', { ...cfg.get('rs', {}), ...p });
 export const vs = b => ({ ...V, ...cfg.get('def', {}), ...(b.v ?? {}) });
 const cropMode = b => b.cropMode ?? (b.cropOn === false ? 'none' : 'auto');
 export function readerOpt(b) {
@@ -257,7 +258,7 @@ export function menu(C) {
     <h3>ファイル</h3><p class="fn">${esc(b.file)}</p><h3>読書の状態</h3><div class="seg">${[['unread', '未読'], ['reading', `読書中${b.page ? `（${Math.round((b.page + 1) / b.pages * 100)}%）` : ''}`], ['done', '読了']].map(([k, l]) => `<button data-s="${k}" class="${st === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     ${C.when(b) ? `<p class="sub">${C.when(b)}</p>` : ''}<div class="two"><label>読み始めた日<input type="date" data-d="started" max="${ymd(Date.now())}" value="${ymd(C.from(b))}"></label>${st === 'done' ? `<label>読み終えた日<input type="date" data-d="finished" max="${ymd(Date.now())}" value="${ymd(b.finished)}"></label>` : ''}</div>
     <h3>この本の設定</h3>${toolRow(b)}
-    <h3>書誌</h3><button data-k="auto">書名から自動で入れる</button><div id="iC"></div>${META.map(([k, l]) => `<label>${l}<input data-m="${k}" value="${esc(b[k])}" ${k === 'genre' ? 'list="gl"' : ''} ${k === 'title' ? 'id="iT"' : k === 'author' ? 'id="iA"' : ''}></label>`).join('')}<datalist id="gl">${genres.map(g => `<option value="${esc(g)}">`).join('')}</datalist>
+    <h3>書誌</h3><div class="acts"><button data-k="isbn">ISBNから入れる（無料）</button><button data-k="auto">書名から自動で入れる</button></div><div id="iC"></div>${META.map(([k, l]) => `<label>${l}<input data-m="${k}" value="${esc(b[k])}" ${k === 'genre' ? 'list="gl"' : ''} ${k === 'title' ? 'id="iT"' : k === 'author' ? 'id="iA"' : ''}></label>`).join('')}<datalist id="gl">${genres.map(g => `<option value="${esc(g)}">`).join('')}</datalist>
     ${S.folders().length ? `<label>フォルダ<select data-m="folder"><option value="">なし</option>${S.folders().map(x => `<option value="${x.id}" ${x.id === b.folder ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
     <label>タグ（読点か空白で区切る）<input data-m="tags" value="${esc((b.tags ?? []).join('、'))}"></label>
     <div class="acts">${f && !inR ? '<button data-k="drop">PDFだけ消して空きを作る</button>' : ''}${inR ? '' : '<button class="danger" data-k="del">本を削除</button>'}</div></div></div>`, () => { if (!inR && !$('shelf').hidden) C.renderShelf(); });
@@ -278,6 +279,14 @@ export function menu(C) {
       if (k === 'del') { if (!sure++) { t.textContent = 'もう一度押すと、線と記録も消えます'; return; } for (const m of S.marks(id)) await S.save('mark', m.id, { deleted: true }); await S.save('book', id, { deleted: true }); await S.dropFile(id); await S.dropTexts(id); await S.del('blobs', 'c:' + id); shut(); C.renderShelf(); }
       if (k === 'cover') pop(t, '表紙を変える', row('c', 'pick', 'img', '写真や画像から選ぶ', false) + row('c', 'web', 'web', '書名から探す', false) + (f ? row('c', 'first', 'cover', '1ページ目に戻す', false) : ''), async (_, c) => { unpop(); if (c === 'pick') { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.onchange = async () => { try { await setCover(id, await shrink(i.files[0])); info(id); } catch { toast('この画像は読めませんでした', 1); } }; i.click(); } if (c === 'first') { await setCover(id, await C.firstPage(id, f.size)); info(id); } if (c === 'web') cand(true); });
       if (k === 'auto') cand(false);
+      if (k === 'isbn') {
+        const box = $('iC'), typed = Isbn.to13(S.book(id).isbn), say = s => { if (box.isConnected) box.innerHTML = `<p class="sub">${s}</p>`; }; let P = null, own = false; if (box.dataset.b) return; box.dataset.b = 1; say('ISBNを探しています…');
+        try {
+          if (!typed) { if (!f) throw new Error('PDFがこの端末にないので、奥付を読めません。ISBNコードの欄に番号を入れると調べられます'); if (inR) P = C.pdf(); else { P = await openPdf(id, f.size); own = true; } const last = await pageText(P, P.numPages - 1).catch(() => ''), first = await pageText(P, Math.min(3, P.numPages - 1)).catch(() => ''); if (last.length + first.length < 12) await data(say); }
+          const r = await Isbn.run(id, P, api, { force: true, go: () => box.isConnected, say: (k, n) => say(`奥付を探しています（${k} / ${n}ページ）…`) }); if (r.stop) return;
+          if (r.ok) { if (inR) { C.setCur(S.book(id)); C.head(); } if (!inR && !$('shelf').hidden) C.renderShelf(); toast('ISBNから書誌を入れました'); if (box.isConnected) info(id); } else say(r.isbn || typed ? `ISBN ${r.isbn || typed} の本は見つかりませんでした。「書名から自動で入れる」を使ってください。` : '奥付にISBNが見つかりませんでした。下の「ISBNコード」に番号を入れて、もう一度押すと調べられます。');
+        } catch (x) { if (box.isConnected) box.innerHTML = `<p class="err">${esc(x.message)}</p>`; } finally { delete box.dataset.b; if (own) P?.destroy(); }
+      }
       if (t.dataset.i) { const x = found[+t.dataset.i]; if (picking) { try { await setCover(id, await shrink(await (await fetch(x.cover)).blob())); info(id); } catch { toast('この表紙は取り込めませんでした。画像を保存して「写真や画像から選ぶ」で入れてください', 1); } return; } const n = {}; if (x.author) n.author = x.author; if (x.year) n.issued = String(x.year); if (x.publisher) n.publisher = x.publisher; if (x.isbn) n.isbn = x.isbn; if (x.title) { n.title = x.title; n.titleSet = true; } await S.save('book', id, n); if (inR) { C.setCur(S.book(id)); C.head(); } info(id); toast('書誌を入れました'); }
     };
     let found = [], picking = false;
@@ -298,7 +307,7 @@ export function menu(C) {
     $('dBody').onchange = e => { const t = e.target, k = t.dataset.k; if (!k) return; setRs({ [k]: t.type === 'checkbox' ? t.checked : t.value }); if (k === 'auto') { if (t.checked) auto(); else if (ocr.auto) ocr.on = false; } apply(); };
     $('dBody').onclick = e => { const m = e.target.dataset.min; if (!m) return; cfg.set('min', +m); e.target.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === e.target)); };
   }
-  function apply() { const r = rs(); rd.tap = { edge: r.edge, dbl: r.dbl !== 'none', up: r.up !== 'none', three: r.three !== 'none' }; $('rLive').hidden = !r.live; $('stat').hidden = !r.stat; $('prog').hidden = !r.prog; $('block').hidden = !r.blk; if (!book()) return; look(); tools(); rd.repaint(); bar(); if (rd.shadow !== r.shadow || rd.autoBlank !== r.autoBlank) rd.set(readerOpt(book())); }
+  function apply() { const r = rs(); rd.tap = { edge: r.edge, dbl: r.dbl !== 'none', up: r.up !== 'none', three: r.three !== 'none' }; $('rLive').hidden = !r.live; $('rGuide').hidden = !r.guide; $('stat').hidden = !r.stat; $('prog').hidden = !r.prog; $('block').hidden = !r.blk; if (!book()) return; look(); tools(); rd.repaint(); bar(); if (rd.shadow !== r.shadow || rd.autoBlank !== r.autoBlank) rd.set(readerOpt(book())); }
   function bar() { const b = book(); if (!b || rd.cur == null) return; const q = (rd.last + 1) / b.pages * 100, i = $('prog').firstElementChild; i.style.width = q + '%'; $('prog').style.direction = b.rtl !== false ? 'rtl' : 'ltr'; $('stat').innerHTML = `<span>${new Date().toLocaleTimeString('ja-JP', { hour: 'numeric', minute: '2-digit' })}</span><span>${rd.last + 1} / ${b.pages}ページ・${Math.round(q)}%</span>`; }
   setInterval(() => !$('stat').hidden && bar(), 20000);
 

@@ -1,13 +1,14 @@
 import * as S from './store.js';
 import { openPdf, draw, free, jpeg, findCrop, findDir } from './pdf.js';
 import { Reader, cropMark } from './reader.js';
-import { menu, readerOpt, rs, vs, ic } from './menu.js';
+import { menu, readerOpt, rs, setRs, vs, ic } from './menu.js';
 
 const SB = 'https://oqtyorwlrnrcyjxiassg.supabase.co';
 const sb = supabase.createClient(SB, 'sb_publishable_5KRsDfHG07lsUL7uUr6zpQ_2ehucxbJ');
 import { log, span } from './log.js';
 import * as O from './ocr.js';
 import { ear } from './ear.js';
+import * as I from './isbn.js';
 import { pick, touch, unite, glue } from './pick.js';
 const $ = id => document.getElementById(id), cfg = S.cfg;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -189,7 +190,7 @@ $('file').onchange = async e => {
     } catch (x) { console.warn(x); if (id) await S.dropFile(id).catch(() => {}); bad.push(`${f.name}：${x.message || '読めませんでした'}`); }
   }
   importing = false; box.hidden = !bad.length; box.innerHTML = bad.length ? `<b>入れられなかった本</b><br>${bad.map(esc).join('<br>')}<br><button class="link" data-hide>閉じる</button>` : ''; await renderShelf();
-  if (ok) toast(`${ok}冊入れました`);
+  if (ok) toast(`${ok}冊入れました`); setTimeout(nameAll, 1500);
 };
 
 // ── 読む ──
@@ -223,12 +224,12 @@ async function openBook(id, auto = false) {
     { const P = pdf; if (!rd.sizes[cur.pages - 1]) rd.scan().then(z => z && P === pdf && S.put('blobs', z, 's:' + id)).catch(() => {}); }
     blockSec = 0; back = null; showBack(); startSes(); rdy = true; $('load').hidden = true; resumed = auto; if (auto) { ui(true); toast('前回の続きを開きました'); } try { wake = await navigator.wakeLock?.request('screen'); } catch {}
     if (rs().art && !auto && cur.page === 0) await splash(id); if (cur?.id !== id) return;
-    if (fresh) guideDlg(true); readMarks(); M.auto(); Ear.show();
+    if (fresh && rs().guide) guideDlg(true); readMarks(); M.auto(); Ear.show(); nameOpen(id);
   } catch (e) { console.error(e); await leave(); toast('開けませんでした：' + e.message, 1); }
 }
 async function splash(id) { const u = await coverOf(id); if (!u) return; const d = document.createElement('div'); d.id = 'splash'; d.innerHTML = `<img src="${u}" alt="">`; $('reader').append(d); await new Promise(ok => { d.onclick = ok; setTimeout(ok, 1100); }); d.classList.add('off'); setTimeout(() => d.remove(), 350); }
 async function swap(id) { Ear.close(); saveSes(); ses = null; rdy = false; rd.close(); pdf = null; await openBook(id); }
-async function leave() { barOff(); Ear.close(); saveSes(); ses = null; rdy = false; M.reset(); rd.close(); pdf = null; cur = null; cfg.set('last', null); wake?.release?.().catch(() => {}); shut(); show('shelf'); await renderShelf(); sync(); }
+async function leave() { barOff(); Ear.close(); saveSes(); ses = null; rdy = false; M.reset(); rd.close(); pdf = null; cur = null; cfg.set('last', null); wake?.release?.().catch(() => {}); shut(); show('shelf'); await renderShelf(); sync(); setTimeout(nameAll, 1500); }
 function startSes() { ses = { id: S.newId(), book: cur.id, start: Date.now(), sec: 0, from: rd.cur, to: rd.last, seen: new Set() }; lastAct = Date.now(); }
 function saveSes() { if (!ses || ses.sec < 15) return; const { id, seen, ...r } = ses; S.save('session', id, { ...r, end: Date.now(), pages: seen.size }); }
 setInterval(() => {
@@ -236,8 +237,9 @@ setInterval(() => {
   if (day(ses.start) !== day()) { saveSes(); startSes(); }
   ses.sec++; blockSec++; $('block').firstElementChild.style.width = Math.min(100, blockSec / (blockMin() * 60) * 100) + '%'; if (ses.sec % 15 === 0) saveSes();
 }, 1000);
+document.addEventListener('visibilitychange', () => { if (document.hidden) cfg.set('isbnRun', 0); else setTimeout(nameAll, 2000); });
 document.addEventListener('visibilitychange', async () => { if (document.hidden) { saveSes(); sync(); } else { if (ses) { if (Date.now() - lastAct > 18e5) { startSes(); blockSec = 0; } lastAct = Date.now(); try { wake = await navigator.wakeLock?.request('screen'); } catch {} } sync(); } });
-addEventListener('pagehide', saveSes); addEventListener('online', () => { sync(); readMarks(); });
+addEventListener('pagehide', () => { saveSes(); cfg.set('isbnRun', 0); }); addEventListener('online', () => { sync(); readMarks(); });
 function breakCard() {
   const p = pace(cur), n = ses.seen.size, m = blockMin(); blockSec = 0; saveSes();
   dlg('今回の区切り', `<p>${n}ページ進みました。残りは${p.left}ページ、このペースなら${md(p.eta)}に読了です。</p><div class="acts"><button class="primary grow" data-k="go">あと${m}分読む（約${p.block}ページ）</button><button class="grow" data-k="end">今日はここまで</button></div>`).onclick = e => { const k = e.target.dataset.k; if (k === 'go') shut(); if (k === 'end') leave(); };
@@ -264,6 +266,14 @@ function thumbs() {
   el.onclick = e => { const b = e.target.closest('[data-p]'); if (b) { shut(); jump(+b.dataset.p); } };
 }
 
+// ── 奥付のISBNから書名を入れる ──
+const named = c => toast(`「${c.from.slice(0, 18)}」の書名を「${c.to.slice(0, 40)}」にしました`);
+const nameAll = I.queue({ api, on: () => rs().isbn && cfg.get('in', 0), busy: () => !!cur || importing || document.hidden, done: (id, c) => { named(c); if (!$('shelf').hidden && !$('dlg').open) renderShelf(); }, note: (b, k, n) => { if (importing) return; const e = $('imp'); if (b) { e.hidden = false; e.dataset.i = 1; e.innerHTML = `奥付から書名を調べています　${esc(b.title)}（${k}/${n}ページ目）`; } else if (e.dataset.i) { delete e.dataset.i; e.hidden = true; e.innerHTML = ''; } } });
+async function nameOpen(id) {
+  const P = pdf, ok = () => pdf === P && cur?.id === id; if (!rs().isbn || !I.due(S.book(id)) || !navigator.onLine) return; await new Promise(o => setTimeout(o, 6000)); if (!ok()) return;
+  try { const r = await I.run(id, P, api, { go: ok }); if (r.changed) { named(r.changed); if (ok()) { cur = S.book(id); head(); } } } catch (e) { console.warn('isbn', e); }
+}
+
 // ── 読む前の一枚（問いと、先に読む章） ──
 const guiding = new Set();
 async function makeGuide(id) {
@@ -271,7 +281,7 @@ async function makeGuide(id) {
   const pages = []; for (const i of [...ix].sort((a, b) => a - b)) { if (P !== pdf) throw new Error('本を閉じたので止めました'); pages.push({ n: i + 1, img: (await jpeg(P, i, 850, .7)).split(',')[1] }); }
   const { guide } = await api({ action: 'guide', fileName: S.book(id).file, total: n, pages }), b = S.book(id);
   guide.toc ??= []; guide.first = (guide.first ?? []).filter(f => guide.toc[f.index]); guide.questions ??= [];
-  await S.save('book', id, { guide, ...(guide.title && !b.titleSet ? { title: guide.title, titleSet: true } : {}), ...(guide.author ? { author: guide.author } : {}), ...(b.rtlSet || b.dir != null ? {} : { rtl: !!guide.vertical }) });
+  await S.save('book', id, { guide, ...(guide.title && !b.titleSet ? { title: guide.title, titleSet: true } : {}), ...(guide.author && !(b.isbn && b.author) ? { author: guide.author } : {}), ...(b.rtlSet || b.dir != null ? {} : { rtl: !!guide.vertical }) });
   if (cur?.id === id) { cur = S.book(id); head(); rd.repaint(); M.tools(); if (rd.rtl !== (cur.rtl !== false)) rd.set(readerOpt(cur)); }
 }
 function guideDlg(auto) {
@@ -422,12 +432,14 @@ async function cacheDlg() {
   const on = k => !!$('dBody').querySelector(`[data-c=${k}]`)?.checked; $('czN').onclick = settings;
   $('czY').onclick = async () => { const c = on('off'); if (!on('text')) return toast('消すものを選んでください', 1); $('czY').disabled = true; try { O.halt(); await S.dropAllTexts(); if (c) cfg.set('rs', { ...cfg.get('rs', {}), auto: false }); toast(`${mb(x.bytes)}を消しました`); settings(); } catch (e) { toast('消せませんでした：' + e.message, 1); $('czY').disabled = false; } };
 }
+const sw = (k, label, on, note = '') => `<label class="sw"><span>${label}${note ? `<small>${note}</small>` : ''}</span><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}></label>`;
 async function settings() {
   const q = await navigator.storage?.estimate?.().catch(() => null), y = cfg.get('yen', {}), fs = await S.all('files'), used = fs.reduce((a, f) => a + f.size, 0), { data } = await sb.auth.getSession();
-  dlg('設定', `<h3>1回の長さ</h3><div class="seg">${[5, 10, 15, 25].map(m => `<button data-min="${m}" class="${m === blockMin() ? 'on' : ''}">${m}分</button>`).join('')}</div><h3>アプリを開いたとき</h3><div class="seg"><button data-res="1" class="${cfg.get('res', 1) ? 'on' : ''}">前回のページをすぐ開く</button><button data-res="0" class="${cfg.get('res', 1) ? '' : 'on'}">本棚を出す</button></div><h3>この端末の本</h3><p>${fs.length}冊・${(used / 1e9).toFixed(2)}GB${q?.quota ? `<br><span class="sub">使える残りの目安：${((q.quota - q.usage) / 1e9).toFixed(1)}GB</span>` : ''}</p><p class="sub">PDFはこの端末の中だけに入ります。読んだ所・線・記録は、ほかの端末と同じになります。</p><h3>文字の読み取り（OCR）のデータ</h3><p id="czT" class="sub">大きさを調べています…</p><div class="acts"><button data-k="cache">キャッシュを消す</button></div><h3>今月のAIの料金</h3><p>約${(y.m === day().slice(0, 7) ? y.v : 0).toFixed(1)}円<span class="sub">（この端末で使った分）</span></p><div class="acts"><button data-k="nas">NASのつなぎ方</button><button data-k="sync">今すぐ同期</button><button data-k="log">${data.session ? 'ログアウト' : 'ログインし直す'}</button></div><p class="sub">${esc(data.session?.user?.email ?? '')}</p>`).onclick = async e => {
+  dlg('設定', `<h3>1回の長さ</h3><div class="seg">${[5, 10, 15, 25].map(m => `<button data-min="${m}" class="${m === blockMin() ? 'on' : ''}">${m}分</button>`).join('')}</div><h3>アプリを開いたとき</h3><div class="seg"><button data-res="1" class="${cfg.get('res', 1) ? 'on' : ''}">前回のページをすぐ開く</button><button data-res="0" class="${cfg.get('res', 1) ? '' : 'on'}">本棚を出す</button></div><h3>機能のオン・オフ</h3>${sw('guide', '読む前の一枚', rs().guide, '新しい本を初めて開いたとき、AIが問いと目次を作る。1冊10円くらい')}${sw('isbn', '奥付のISBNから書名を入れる', rs().isbn, 'iPadの中で読み取って調べるので無料。自分で直した書名は変えない')}<h3>この端末の本</h3><p>${fs.length}冊・${(used / 1e9).toFixed(2)}GB${q?.quota ? `<br><span class="sub">使える残りの目安：${((q.quota - q.usage) / 1e9).toFixed(1)}GB</span>` : ''}</p><p class="sub">PDFはこの端末の中だけに入ります。読んだ所・線・記録は、ほかの端末と同じになります。</p><h3>文字の読み取り（OCR）のデータ</h3><p id="czT" class="sub">大きさを調べています…</p><div class="acts"><button data-k="cache">キャッシュを消す</button></div><h3>今月のAIの料金</h3><p>約${(y.m === day().slice(0, 7) ? y.v : 0).toFixed(1)}円<span class="sub">（この端末で使った分）</span></p><div class="acts"><button data-k="nas">NASのつなぎ方</button><button data-k="sync">今すぐ同期</button><button data-k="log">${data.session ? 'ログアウト' : 'ログインし直す'}</button></div><p class="sub">${esc(data.session?.user?.email ?? '')}</p>`).onclick = async e => {
     const t = e.target.dataset; if (t.min) { cfg.set('min', +t.min); settings(); renderShelf(); } if (t.res) { cfg.set('res', +t.res); settings(); }
     if (t.k === 'cache') cacheDlg(); if (t.k === 'nas') nasHelp(); if (t.k === 'sync') { await sync(); toast(S.dirtyRows().length ? 'まだ送れていない記録があります' : '同期しました', S.dirtyRows().length); } if (t.k === 'log') { await sync(); await sb.auth.signOut().catch(() => {}); cfg.set('in', 0); shut(); show('login'); }
   };
+  $('dBody').onchange = e => { const k = e.target.dataset.k; if (k !== 'guide' && k !== 'isbn') return; setRs({ [k]: e.target.checked }); $('rGuide').hidden = !rs().guide; if (k === 'isbn' && e.target.checked) nameAll(); };
   Promise.all([S.textSize(), O.toolSize()]).then(([x, t]) => { if ($('czT')) $('czT').innerHTML = `読み取った文字：${mb(x.bytes)}${x.pages ? `（${x.books}冊・${x.pages}ページ）` : ''}<br>OCRの本体：${t ? mb(t) + '（一度入れたらそのまま使います）' : 'まだ受け取っていません'}`; }).catch(() => {});
 }
 $('loginForm').onsubmit = async e => {
@@ -438,7 +450,8 @@ $('loginForm').onsubmit = async e => {
   cfg.set('user', data.user.id); cfg.set('in', 1); start();
 };
 async function start() {
-  await S.loadItems(); show('shelf'); await renderShelf(); sync().then(readMarks);
+  await S.loadItems(); show('shelf'); await renderShelf(); sync().then(readMarks).finally(() => setTimeout(nameAll, 3000));
+  if (cfg.get('isbnRun', 0)) { cfg.set('isbnRun', 0); setRs({ isbn: false }); setTimeout(() => toast('前回、書名を調べている途中でアプリが止まったようなので、自動で調べるのを切りました（設定で戻せます）', 1), 2500); }
   const l = cfg.get('last', null); if (l && cfg.get('res', 1) && have.has(l) && S.book(l)?.status !== 'done') openBook(l, true);
 }
 for (const t of ['gesturestart', 'dblclick']) document.addEventListener(t, e => e.preventDefault());
