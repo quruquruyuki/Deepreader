@@ -7,7 +7,7 @@ const sb = supabase.createClient(SB, 'sb_publishable_5KRsDfHG07lsUL7uUr6zpQ_2ehu
 const $ = id => document.getElementById(id), cfg = S.cfg;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const toast = (m, bad) => window.Motion?.toast ? Motion.toast(m, { type: bad ? 'error' : 'ok' }) : console.log(m);
-const show = id => { for (const s of ['login', 'shelf', 'reader']) $(s).hidden = s !== id; };
+const show = id => { for (const s of ['login', 'shelf', 'reader']) $(s).hidden = s !== id; $('boot').hidden = true; };
 const day = (t = Date.now()) => new Date(t).toLocaleDateString('sv-SE');
 const md = t => { const d = new Date(t); return `${d.getMonth() + 1}月${d.getDate()}日`; };
 const mins = s => s < 60 ? '1分未満' : s < 3600 ? `${Math.round(s / 60)}分` : `${Math.floor(s / 3600)}時間${Math.round(s % 3600 / 60)}分`;
@@ -348,4 +348,4 @@ async function start() {
 for (const t of ['gesturestart', 'dblclick']) document.addEventListener(t, e => e.preventDefault());
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 // ほかの自作アプリでログイン済みなら、そのまま入る
-(async () => { if (!cfg.get('in', 0)) { const { data } = await sb.auth.getSession(); if (data.session) { cfg.set('in', 1); cfg.set('user', data.session.user.id); } } cfg.get('in', 0) ? start() : show('login'); })();
+(async () => { if (!cfg.get('in', 0)) { const { data } = await Promise.race([sb.auth.getSession(), new Promise(ok => setTimeout(ok, 4000, { data: {} }))]).catch(() => ({ data: {} })); if (data.session) { cfg.set('in', 1); cfg.set('user', data.session.user.id); } } cfg.get('in', 0) ? start() : show('login'); })();

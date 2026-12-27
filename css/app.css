@@ -17,6 +17,7 @@ label > input, label > textarea, label > select { margin-top:4px; color:var(--fg
 .sub { color:var(--sub); font-size:14px; margin:4px 0; }
 .err { color:var(--red); font-size:14px; }
 
+#boot { max-width:480px; margin:20vh auto 0; padding:24px; }
 #login { min-height:100dvh; display:grid; place-items:center; padding:24px; }
 #login form { width:min(400px,100%); } #login h1 { margin:0; font-size:26px; } #login .primary { width:100%; margin-top:20px; }
 

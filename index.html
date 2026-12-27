@@ -15,6 +15,19 @@
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
+<div id="boot" hidden><p><b>画面を出せませんでした</b></p><p id="bootMsg"></p><button onclick="location.reload()">開き直す</button></div>
+<script>
+// 起動に失敗しても白い画面のままにしない
+(function () {
+  var err = '';
+  addEventListener('error', function (e) { err = err || e.message || (e.target && (e.target.src || e.target.href) ? '読み込めないファイル：' + (e.target.src || e.target.href) : ''); }, true);
+  addEventListener('unhandledrejection', function (e) { err = err || String(e.reason && e.reason.message || e.reason); });
+  setTimeout(function () {
+    var ok = ['login', 'shelf', 'reader'].some(function (i) { var x = document.getElementById(i); return x && !x.hidden; });
+    if (!ok) { document.getElementById('bootMsg').textContent = err || '起動に時間がかかっています'; document.getElementById('boot').hidden = false; }
+  }, 9000);
+})();
+</script>
 <section id="login" hidden>
   <form id="loginForm">
     <h1>Deepreader</h1>
