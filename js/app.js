@@ -142,6 +142,7 @@ let cur, pdf, ses, rdy = false, blockSec = 0, lastAct = 0, wake;
 const rd = new Reader($('stage'), {
   onPage(a, z) {
     if (!cur) return; lastAct = Date.now(); const from = cur.page; cur = S.book(cur.id);
+    if (rdy && resumed && from !== a) { resumed = false; ui(false); }
     if (rdy) { if (ses) { const o = ses; ses.to = z; setTimeout(() => { if (ses === o && rd.pdf && rd.cur === a) { o.seen.add(a); o.seen.add(z); } }, 2000); } if (from !== a) { S.save('book', cur.id, { page: z, status: cur.status === 'done' ? 'done' : 'reading', last: Date.now(), started: cur.started || Date.now() }); cur = S.book(cur.id); } }
     $('rRange').value = a; pos(a, z);
     if (rdy && blockSec >= blockMin() * 60 && z > from) breakCard();
@@ -152,7 +153,8 @@ rd.marks = i => cur ? S.marks(cur.id).filter(m => m.page === i) : [];
 const ui = (on = !$('reader').classList.contains('ui')) => $('reader').classList.toggle('ui', on);
 function pos(a, z) { const p = pace(cur); $('rPos').textContent = `${a + 1}${z > a ? '–' + (z + 1) : ''} / ${cur.pages}ページ（${Math.round((z + 1) / cur.pages * 100)}%）`; $('rEta').textContent = p.left ? `このペースなら${md(p.eta)}に読了` : '最後のページです'; }
 function head() { $('rTitle').textContent = cur.title; $('rQ').textContent = cur.question || cur.author || ''; $('rRange').style.direction = cur.rtl ? 'rtl' : 'ltr'; $('reader').dataset.bg = cfg.get('bg', 'white'); }
-async function openBook(id) {
+let resumed = false;   // 起動時に自動で開いたとき：めくるまでメニューを出しておく
+async function openBook(id, auto = false) {
   const f = await S.get('files', id); cur = S.book(id); if (!cur) return;
   if (!f) { show('shelf'); await renderShelf(); return bookInfo(id); }
   show('reader'); ui(false); $('load').hidden = false; rdy = false; head(); cfg.set('last', id);
@@ -161,7 +163,7 @@ async function openBook(id) {
     if (cur.crop === undefined) { const c = await findCrop(pdf).catch(() => null); await S.save('book', id, { crop: c }); cur = S.book(id); }
     const fresh = !cur.guide && cur.status === 'unread';
     await rd.load(pdf, { page: cur.page, rtl: cur.rtl, spread: cur.spread, crop: cur.cropOn ? cur.crop : null });
-    blockSec = 0; back = null; showBack(); startSes(); rdy = true; $('load').hidden = true; try { wake = await navigator.wakeLock?.request('screen'); } catch {}
+    blockSec = 0; back = null; showBack(); startSes(); rdy = true; $('load').hidden = true; resumed = auto; if (auto) { ui(true); toast('前回の続きを開きました'); } try { wake = await navigator.wakeLock?.request('screen'); } catch {}
     if (fresh) guideDlg(true); readMarks();
   } catch (e) { console.error(e); await leave(); toast('開けませんでした：' + e.message, 1); }
 }
@@ -343,7 +345,7 @@ $('loginForm').onsubmit = async e => {
 };
 async function start() {
   await S.loadItems(); show('shelf'); await renderShelf(); sync().then(readMarks);
-  const l = cfg.get('last', null); if (l && cfg.get('res', 1) && have.has(l) && S.book(l)?.status !== 'done') openBook(l);
+  const l = cfg.get('last', null); if (l && cfg.get('res', 1) && have.has(l) && S.book(l)?.status !== 'done') openBook(l, true);
 }
 for (const t of ['gesturestart', 'dblclick']) document.addEventListener(t, e => e.preventDefault());
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
