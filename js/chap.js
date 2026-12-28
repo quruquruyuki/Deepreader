@@ -11,9 +11,18 @@ function near(text, t, max) {
   const n = t.length, x = text.indexOf(t); if (x >= 0) return { i: x, e: 0 }; if (!max) return null;
   let a = Array.from({ length: n + 1 }, (_, j) => j), best = null; for (let i = 1; i <= text.length; i++) { const b = [0]; for (let j = 1; j <= n; j++) b[j] = Math.min(a[j - 1] + (text[i - 1] === t[j - 1] ? 0 : 1), a[j] + 1, b[j - 1] + 1); a = b; if (a[n] <= max && (!best || a[n] < best.e)) best = { i: Math.max(0, i - n), e: a[n] }; } return best;
 }
+// どのページにも入っている柱（書名など）は、章を探すじゃまになるので取り除く
+function strip(P) {
+  for (const tail of [false, true]) {
+    const cut = (t, n) => tail ? t.slice(-n) : t.slice(0, n), A = P.filter(q => q.t.length > 12); if (A.length < 8) return; let best = '';
+    for (let n = 6; n <= 60; n++) { const c = new Map(); for (const q of A) if (q.t.length >= n) { const k = cut(q.t, n); c.set(k, (c.get(k) || 0) + 1); } const [k, v] = [...c].sort((a, b) => b[1] - a[1])[0] ?? ['', 0]; if (v < A.length * .3) break; best = k; }
+    if (best) for (const q of P) { const w = cut(q.t, best.length + 3), m = near(w, best, Math.max(1, Math.floor(best.length * .2))); if (m) q.t = tail ? q.t.slice(0, -best.length) : q.t.slice(m.i + best.length); }
+  }
+}
 // titles：章の名前、pages：Map(ページ → 文字)、skip：目次のページ（0から）。返すのは章ごとのページか null
 export function chapters(titles, pages, skip = []) {
   const T = titles.map(t => { const f = nz(t), h = f.match(HEAD)?.[0] ?? '', c = f.slice(h.length); return { f, h, c, H: heads(h) }; }), P = [...pages.keys()].sort((a, b) => a - b).map(p => ({ p, t: nz(pages.get(p)) })), no = new Set(skip), end0 = skip.length ? Math.max(...skip) : -1;
+  strip(P);
   // 目次の最後とされたページが、実は第1章の扉のことがある
   const lastT = P.find(q => q.p === end0); if (lastT && lastT.t && lastT.t.length < 45 && T.filter(t => (t.c.length > 2 && lastT.t.includes(t.c)) || has(lastT.t, t.H)).length === 1) no.delete(end0);
   // 章の名前がいくつも並ぶページは、目次かまとめなので使わない

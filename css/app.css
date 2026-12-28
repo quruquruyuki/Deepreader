@@ -51,7 +51,7 @@ label > input, label > textarea, label > select { margin-top:4px; color:var(--fg
 .empty { max-width:520px; margin:10vh auto; } .empty h3 { font-size:22px; margin:0 0 8px; } .empty ol { padding-left:1.4em; }
 
 #reader { position:fixed; inset:0; background:#fff; overflow:hidden; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
-#stage { position:absolute; inset:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); touch-action:none; overflow:hidden; isolation:isolate; }
+#stage { position:absolute; inset:env(safe-area-inset-top) 0 var(--stb); touch-action:none; overflow:hidden; isolation:isolate; }
 .unit { position:absolute; inset:0; overflow:hidden; will-change:transform; }
 .spread { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); display:flex; align-items:center; }
 .spread.two.sh::after { content:""; position:absolute; inset:0; pointer-events:none; background:linear-gradient(90deg,transparent 44%,rgba(0,0,0,.05) 47%,rgba(0,0,0,.22) 50%,rgba(0,0,0,.05) 53%,transparent 56%); }
@@ -68,7 +68,10 @@ label > input, label > textarea, label > select { margin-top:4px; color:var(--fg
 #reader[data-bg="sepia"] { background:#f4ead6; } #reader[data-bg="sepia"] .leaf { background:none; } #reader[data-bg="sepia"] .leaf canvas { mix-blend-mode:multiply; }
 #block, #prog { position:absolute; left:0; right:0; bottom:0; height:3px; pointer-events:none; } #block i { display:block; height:100%; width:0; background:var(--deep); opacity:.55; transition:width 1s linear; }
 #prog { bottom:4px; height:4px; background:rgba(128,128,128,.25); } #prog i { display:block; height:100%; background:var(--fg); opacity:.55; }
-#stat { position:absolute; top:var(--sat); left:0; right:0; display:flex; justify-content:space-between; padding:2px 16px; font-size:12px; color:#6b6b6b; pointer-events:none; font-variant-numeric:tabular-nums; }
+/* 読んだ割合は、いちばん下の真ん中。ページの絵はその上に収める */
+#reader { --stb:env(safe-area-inset-bottom); } #reader.st { --stb:max(env(safe-area-inset-bottom),30px); }
+#stat { position:absolute; inset:0; pointer-events:none; font-size:12px; line-height:16px; color:#6b6b6b; font-variant-numeric:tabular-nums; } #stat span { position:absolute; } #stat .stc { top:calc(var(--sat) + 2px); left:16px; } #stat .stp { left:0; right:0; text-align:center; bottom:calc(var(--stb) - 18px); } #reader[data-bg="black"] #stat { color:#b4b4b4; } #reader[data-bg="gray"] #stat { color:#111; }
+@media (max-width:599px), (max-height:599px) { #stat .stc { display:none; } }
 #splash { position:absolute; inset:0; background:inherit; display:grid; place-items:center; transition:opacity .3s; } #splash img { max-width:70%; max-height:76%; box-shadow:0 8px 32px rgba(0,0,0,.25); } #splash.off { opacity:0; }
 .chrome { position:absolute; left:0; right:0; background:#fff; color:var(--fg); transition:opacity .15s, visibility .15s; }
 #reader:not(.ui) .chrome { opacity:0; visibility:hidden; pointer-events:none; }

@@ -15,7 +15,13 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const toast = (m, bad) => window.Motion?.toast ? Motion.toast(m, { type: bad ? 'error' : 'ok' }) : console.log(m);
 const show = id => { for (const s of ['login', 'shelf', 'reader']) $(s).hidden = s !== id; $('boot').hidden = true; tint(); };
 // 画面の上の端の色を、今の画面に合わせる
-const tint = () => { document.querySelector('meta[name=theme-color]').content = !$('shelf').hidden && $('shelf').classList.contains('wood') ? '#3d2110' : '#ffffff'; };
+// 画面のいちばん上（時計のある所）の色。本棚は木の色、読む画面はシステムに合わせて昼は白・夜は黒
+const night = matchMedia('(prefers-color-scheme: dark)');
+let tintT; function tint() {
+  const c = !$('shelf').hidden ? ($('shelf').classList.contains('wood') ? '#3d2110' : '#ffffff') : !$('reader').hidden && night.matches ? '#000000' : '#ffffff', put = () => { document.documentElement.style.background = document.body.style.background = c; const o = document.querySelector('meta[name=theme-color]'), m = o.cloneNode(); m.content = c; o.replaceWith(m); };   // 入れ直さないと、iPhoneが前の画面の色を残すことがある
+  put(); clearTimeout(tintT); tintT = setTimeout(put, 350);
+}
+night.addEventListener('change', tint);
 const day = (t = Date.now()) => new Date(t).toLocaleDateString('sv-SE');
 const md = t => { const d = new Date(t); return `${d.getMonth() + 1}月${d.getDate()}日`; };
 const mins = s => s < 60 ? '1分未満' : s < 3600 ? `${Math.round(s / 60)}分` : `${Math.floor(s / 3600)}時間${Math.round(s % 3600 / 60)}分`;
