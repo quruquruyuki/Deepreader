@@ -124,7 +124,7 @@ export function menu(C) {
   }
   // ページ番号のない目次：読み取った文字から、章の始まりを探す。読み取りが進んだら探し直す
   async function locate() {
-    const b = book(), g = b.guide, key = g.toc.map(t => t.title).join('|').length + ':' + g.toc.length, old = b.at?.key === key ? b.at : null; if (old && old.n >= b.pages) return old.p;
+    const b = book(), g = b.guide, key = 'v2:' + g.toc.map(t => t.title).join('|').length + ':' + g.toc.length, old = b.at?.key === key ? b.at : null; if (old && old.n >= b.pages) return old.p;
     const map = (await words()).map; if (book()?.id !== b.id) return []; if (old && old.n >= map.size) return old.p; const p = chapters(g.toc.map(t => t.title), map, (g.tocPages ?? []).map(x => x - 1));
     if (!old || p.some((x, i) => x !== old.p[i]) || map.size >= b.pages) { await S.save('book', b.id, { at: { key, n: map.size, p } }); if (book()?.id === b.id) C.setCur(S.book(b.id)); } return p;
   }
