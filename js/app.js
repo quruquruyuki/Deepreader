@@ -254,7 +254,7 @@ async function openBook(id, auto = false) {
 }
 async function splash(id) { const u = await coverOf(id); if (!u) return; const d = document.createElement('div'); d.id = 'splash'; d.innerHTML = `<img src="${u}" alt="">`; $('reader').append(d); await new Promise(ok => { d.onclick = ok; setTimeout(ok, 1100); }); d.classList.add('off'); setTimeout(() => d.remove(), 350); }
 async function swap(id) { Ear.close(); saveSes(); ses = null; rdy = false; rd.close(); pdf = null; await openBook(id); }
-async function leave() { barOff(); Ear.close(); saveSes(); ses = null; rdy = false; M.reset(); rd.close(); pdf = null; cur = null; cfg.set('last', null); wake?.release?.().catch(() => {}); shut(); show('shelf'); await renderShelf(); sync(); setTimeout(nameAll, 1500); }
+async function leave() { barOff(); Ear.close(); saveSes(); ses = null; rdy = false; M.reset(); rd.close(); pdf = null; cur = null; cfg.set('last', null); wake?.release?.().catch(() => {}); shut(); show('shelf'); await renderShelf(); sync(); setTimeout(nameAll, 1500); setTimeout(swap2, 2500); }
 function startSes() { ses = { id: S.newId(), book: cur.id, start: Date.now(), sec: 0, from: rd.cur, to: rd.last, seen: new Set() }; lastAct = Date.now(); }
 function saveSes() { if (!ses || ses.sec < 15) return; const { id, seen, ...r } = ses; S.save('session', id, { ...r, end: Date.now(), pages: seen.size }); }
 setInterval(() => {
@@ -561,6 +561,13 @@ async function start() {
   const l = cfg.get('last', null); if (l && cfg.get('res', 1) && have.has(l) && S.book(l)?.status !== 'done') openBook(l, true);
 }
 for (const t of ['gesturestart', 'dblclick']) document.addEventListener(t, e => e.preventDefault());
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+// 新しい版が届いたら、じゃまにならない時に入れ替える（開きっぱなしだと、いつまでも古い版のままになるため）
+if ('serviceWorker' in navigator) {
+  const sw = navigator.serviceWorker, had = !!sw.controller; let reg, off = 0; sw.register('sw.js').then(r => { reg = r; }).catch(() => {});
+  sw.addEventListener('controllerchange', () => { if (had) { newer = true; swap2(); } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { off = Date.now(); return; } if (navigator.onLine) reg?.update().catch(() => {}); swap2(Date.now() - off > 6e5); });
+}
+let newer = false;
+function swap2(away) { if (!newer || importing || Ear.busy() || Ear.playing() || $('dlg').open || $('shelf').hidden && !(away && cur && rdy && cfg.get('res', 1) && !rd.drawing)) return; newer = false; saveSes(); location.reload(); }
 // ほかの自作アプリでログイン済みなら、そのまま入る
 (async () => { if (!cfg.get('in', 0)) { const { data } = await Promise.race([sb.auth.getSession(), new Promise(ok => setTimeout(ok, 4000, { data: {} }))]).catch(() => ({ data: {} })); if (data.session) { cfg.set('in', 1); cfg.set('user', data.session.user.id); } } cfg.get('in', 0) ? start() : show('login'); })();
