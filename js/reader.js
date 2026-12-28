@@ -184,8 +184,12 @@ export class Reader {
 
   // 音読で今読んでいる所。a = [{p,x,y,w,h,on}]
   setHot(a) { this.hot = a; this.stage.querySelectorAll('.leaf[data-page]').forEach(d => this.heat(d)); }
+  // AIに聞いている段落を、うすい青でしめす
+  setAsk(a) { this.asked = a; this.stage.querySelectorAll('.leaf[data-page]').forEach(d => this.heat(d)); }
   heat(d) {
-    const svg = d.querySelector('svg'); if (!svg || !d._l) return; svg.querySelector('.hot')?.remove(); const a = (this.hot ?? []).filter(k => k.p === d._l.i); if (!a.length) return;
+    const svg = d.querySelector('svg'); if (!svg || !d._l) return; svg.querySelector('.ask')?.remove(); const q = (this.asked ?? []).filter(k => k.p === d._l.i);
+    if (q.length) { const g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'ask'); for (const k of q) g.append(rect(k, d._l.s)); svg.prepend(g); }
+    svg.querySelector('.hot')?.remove(); const a = (this.hot ?? []).filter(k => k.p === d._l.i); if (!a.length) return;
     const g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'hot'); for (const k of a) { const r = rect(k, d._l.s); r.setAttribute('class', k.on ? 'on' : ''); g.append(r); } svg.prepend(g);
   }
   repaint() { this.stage.querySelectorAll('.leaf[data-page]').forEach(d => this.paint(d)); }
@@ -202,7 +206,7 @@ export class Reader {
 
   // ── 指とペンの操作 ──
   _events() {
-    const st = this.stage, P = new Map(); let mode = null, d0, z0, c0, v0, start, live, penAt = 0, tapT, tap0, hist = [];
+    const st = this.stage, P = new Map(); let mode = null, d0, z0, c0, v0, start, live, penAt = 0, tapT, tap0, hist = [], holdT;
     const local = e => { const r = st.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }, el = () => this.els.get(this.ui);
     const at = e => { for (const d of this.leaves()) { const r = d.getBoundingClientRect(); if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) { const c = d._l.c; return { d, x: c.l + (e.clientX - r.left) / r.width * (c.r - c.l), y: c.t + (e.clientY - r.top) / r.height * (c.b - c.t) }; } } };
     const inLeaf = (d, e) => { const r = d.getBoundingClientRect(), c = d._l.c; return { x: clamp(c.l + (e.clientX - r.left) / r.width * (c.r - c.l), 0, 1), y: clamp(c.t + (e.clientY - r.top) / r.height * (c.b - c.t), 0, 1) }; };
@@ -213,6 +217,7 @@ export class Reader {
       if (!this.box || pen || this.drawing) try { st.setPointerCapture(e.pointerId); } catch {}
       if (pen) { P.clear(); penAt = Date.now(); }
       P.set(e.pointerId, local(e));
+      if (P.size > 1) clearTimeout(holdT);
       if (P.size === 3) { mode = 'three'; c0 = mid(); this.place0(); return; }
       if (P.size === 2) {
         dropLive(); if (mode === 'flip') this.place0(); mode = 'pinch'; const [a, b] = [...P.values()]; d0 = Math.hypot(a.x - b.x, a.y - b.y) || 1; z0 = this.zoom; c0 = mid(); v0 = this.box ? null : { x: el()._x, y: el()._y }; return;
@@ -220,6 +225,8 @@ export class Reader {
       if (P.size > 3) return;
       this.anim?.finish?.(); start = { ...local(e), t: Date.now(), e }; hist = [];
       const h = (pen || this.drawing) && at(e);
+      // 指で長押し：その段落をAIに聞く
+      clearTimeout(holdT); if (!h && !pen && this.tap?.hold && this.cb.onHold) { const e0 = { clientX: e.clientX, clientY: e.clientY }; holdT = setTimeout(() => { if (mode !== 'wait' || P.size !== 1) return; const a = at(e0); if (!a) return; mode = 'done'; this.cb.onHold(a, e0); }, 550); }
       if (h) { mode = 'draw'; const g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'mk live'); h.d.querySelector('svg').append(g); live = { d: h.d, g, pts: [{ x: h.x, y: h.y }] }; }
       else { mode = 'wait'; if (!this.box) v0 = { x: el()._x, y: el()._y }; }
     });
@@ -230,6 +237,7 @@ export class Reader {
         if (this.box) { this.pz = z; return; }
         const u = el(), W = st.clientWidth / 2, H = st.clientHeight / 2, k = z / z0; u._z = z; u._x = m.x - W - (c0.x - W - v0.x) * k; u._y = m.y - H - (c0.y - H - v0.y) * k; return this.view(u);
       }
+      if (start && Math.hypot(p.x - start.x, p.y - start.y) > 9) clearTimeout(holdT);
       if (mode === 'draw' && live) { live.pts.push(inLeaf(live.d, e)); return live.g.replaceChildren(rect(snap(live.pts, live.d._l.s), live.d._l.s)); }
       if (this.box || mode === 'three' || mode === 'done') return;
       const dx = p.x - (start?.x ?? 0), dy = p.y - (start?.y ?? 0);
@@ -241,7 +249,7 @@ export class Reader {
       if (mode === 'flip') { const d = this.axis === 'x' ? dx : dy; hist.push([e.timeStamp, d]); if (hist.length > 6) hist.shift(); let q = clamp(d * this.sg / this.L, -1, 1); if (!this.units[this.ui + Math.sign(q)]) q *= .18; this.fx === 'none' ? (this.p = q) : this.place(q); }
     });
     const up = e => {
-      if (!P.has(e.pointerId)) return; const p = local(e), c = P.size > 1 ? mid() : null; P.delete(e.pointerId); const cancel = e.type === 'pointercancel';
+      clearTimeout(holdT); if (!P.has(e.pointerId)) return; const p = local(e), c = P.size > 1 ? mid() : null; P.delete(e.pointerId); const cancel = e.type === 'pointercancel';
       if (mode === 'three') { if (cancel || !c) { mode = 'done'; return; } const dx = c.x - c0.x; mode = 'done'; if (Math.abs(dx) > 50 && this.tap.three) this.cb.onThree?.((dx > 0) === this.rtl ? 1 : -1); return; }
       if (mode === 'pinch') { mode = 'done'; if (this.box) { if (this.pz) { this.zoomTo(this.pz < 1.08 ? 1 : this.pz); this.pz = null; } return; } const u = el(); if (u._z < 1.08) { u._z = 1; this.unzoom(u); this.view(u, true); } else this.crisp(u); return; }
       if (P.size) return; const m = mode; mode = null; if (!start) return; const dx = p.x - start.x, dy = p.y - start.y, moved = Math.hypot(dx, dy), l = live; dropLive();
@@ -264,7 +272,7 @@ export class Reader {
       if (tap0 && Date.now() - tap0 < 320) { clearTimeout(tapT); tap0 = 0; return this.cb.onDouble(p); }
       tap0 = Date.now(); clearTimeout(tapT); tapT = setTimeout(() => { tap0 = 0; this.cb.onTap(); }, 260);
     };
-    st.addEventListener('pointerup', up); st.addEventListener('pointercancel', up);
+    st.addEventListener('pointerup', up); st.addEventListener('pointercancel', up); st.addEventListener('contextmenu', e => e.preventDefault());
     // 指を離したあとに続く click が、開いたばかりの画面を押してしまうのを防ぐ
     st.addEventListener('touchend', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
     // 連続スクロール中でも、ペンと「指で線を引く」はスクロールさせない

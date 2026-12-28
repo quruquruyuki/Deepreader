@@ -15,5 +15,6 @@
 - 音読：`js/along.js`。音声の無音と句読点を突き合わせて時刻を割り出す（音の大きさは blobs の y: に保存）
 - 耳で聞く：`js/ear.js`（文字の掃除・分割・作る・再生）、`js/mp3-worker.js`、関数 `deepbook-voice`（Google Cloud TTS：自然な声＝Chirp 3 HD 月100万字、軽い声＝WaveNet 月400万字まで無料。鍵は GOOGLE_TTS_KEY、文字数は表 dp_tts_usage で数える）、置き場は Storage `deepbook-audio`（非公開）、記録は kind = audio。端末の中は blobs の a:（MP3）と w:（作りかけ）
 - 耳と目の続き：耳で聞いた所は book.page（と earAt）に入り、iPadで開くとそのページから（開いている途中に届いたら聞く、1回の分につき1度だけ。端末ごとの既読は localStorage `db_earSeen`）。逆に本で読み進めた所（book.pageA＝見ていた最初のページ）が聞いた所より先なら、音声はそのページの頭から流す
+- わからない所をAIに聞く：`js/ask.js`。読む画面で段落を長押し（設定 hold）→ 行（文字入りPDFは文字の場所、画像だけのPDFは端末の中の文字認識の行。段落の終わりは行の e）から段落を取り、関数 `deepbook` の action `explain` へ。答えは1行ずつのJSONで少しずつ返る。文字がないページは、押した所に赤い丸をつけた画像を送る。モデルは `explain_model`（なければ claude-sonnet-5-6）
 - 全アプリ共通の動き `/motion/` を読み込む（読む画面は `data-m-off`）
 - ファイルを足したら `sw.js` の FILES と V（版）も直す
