@@ -5,6 +5,7 @@ import { jpeg, draw, free, pageText, textLayer, textBoxes, openPdf } from './pdf
 import * as O from './ocr.js';
 import * as Isbn from './isbn.js';
 import { chapters } from './chap.js';
+import { asker } from './ask.js';
 const $ = id => document.getElementById(id), cfg = S.cfg;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const wait = ms => new Promise(ok => setTimeout(ok, ms));
@@ -28,7 +29,7 @@ export const ic = (n, fill) => `<svg class="ic" viewBox="0 0 24 24" fill="${fill
 
 // ── 設定の初期値 ──
 const V = { gap: 0, fit: 'all', margin: 0, cover: true, axis: 'x', fx: 'scroll', bg: 'white', draw: 'pdf', f: {}, con: 1.2, bri: 1 };
-const RS = { edge: 'turn', dbl: 'zoom', up: 'close', three: 'book', scope: 'all', navEnd: false, stat: false, prog: false, tools: true, live: true, bm: true, shadow: false, art: true, ocr: 'here', blk: true, auto: true, guide: true, isbn: true, copy: true, autoBlank: false, keyLR: 'look', keyUD: true, keySp: true };
+const RS = { edge: 'turn', dbl: 'zoom', up: 'close', three: 'book', scope: 'all', navEnd: false, stat: false, prog: false, tools: true, live: true, bm: true, shadow: false, art: true, ocr: 'here', hold: 'ai', blk: true, auto: true, guide: true, isbn: true, copy: true, autoBlank: false, keyLR: 'look', keyUD: true, keySp: true };
 export const rs = () => ({ ...RS, ...cfg.get('rs', {}) });
 export const setRs = p => cfg.set('rs', { ...cfg.get('rs', {}), ...p });
 export const vs = b => ({ ...V, ...cfg.get('def', {}), ...(b.v ?? {}) });
@@ -305,7 +306,7 @@ export function menu(C) {
   // ── 読書画面の設定 ──
   function readSet() {
     const r = rs();
-    dlg('読書画面の設定', `<h3>指の動き</h3>${sel('edge', '画面の両端を押す', r.edge, [['turn', '進む・戻る'], ['next', 'どちらも進む'], ['menu', 'メニューを出す'], ['none', '何もしない（真ん中と同じ）']])}${sel('dbl', '真ん中を2回押す', r.dbl, [['zoom', '拡大・元に戻す'], ['bm', 'しおり'], ['none', '何もしない']])}${sel('up', '上にはらう', r.up, [['close', '本を閉じる'], ['menu', 'メニューを出す'], ['bm', 'しおり'], ['none', '何もしない']])}${sel('three', '3本指で横にはらう', r.three, [['book', '次・前の本に移る'], ['none', '何もしない']])}<p class="sub">「上にはらう」は、ページを縦に動かす設定の本では使えません。</p>
+    dlg('読書画面の設定', `<h3>指の動き</h3>${sel('edge', '画面の両端を押す', r.edge, [['turn', '進む・戻る'], ['next', 'どちらも進む'], ['menu', 'メニューを出す'], ['none', '何もしない（真ん中と同じ）']])}${sel('dbl', '真ん中を2回押す', r.dbl, [['zoom', '拡大・元に戻す'], ['bm', 'しおり'], ['none', '何もしない']])}${sel('up', '上にはらう', r.up, [['close', '本を閉じる'], ['menu', 'メニューを出す'], ['bm', 'しおり'], ['none', '何もしない']])}${sel('three', '3本指で横にはらう', r.three, [['book', '次・前の本に移る'], ['none', '何もしない']])}${sel('hold', '段落を長押しする', r.hold, [['ai', 'AIにかみくだいて説明してもらう'], ['none', '何もしない']])}<p class="sub">「上にはらう」は、ページを縦に動かす設定の本では使えません。</p>
     <h3>次・前の本への移動</h3>${sel('scope', '移る本', r.scope, [['all', '端末にあるすべての本'], ['reading', '読書中の本だけ'], ['unread', '未読と読書中の本'], ['fav', 'お気に入りだけ']])}${sw('navEnd', '読了ずみの本は、最後まで行ったら次の本を開く', r.navEnd)}
     <h3>表示の助け</h3>${sw('stat', '読書中のステータスバー', r.stat, '時刻と、読んだ割合を上に出す')}${sw('prog', '読書中のプログレスバー', r.prog, '本の中の位置を下に出す')}${sw('blk', '1回の長さのバー', r.blk, '今回の読書の時間を、左下から伸びる線で出す')}${sw('tools', '本の設定メニュー', r.tools, '上に並ぶ11個のボタン')}${sw('live', 'テキスト認識のボタン', r.live)}${sw('copy', '線を引いたら、その文をコピーする', r.copy)}${sw('auto', '読んでいる間に、文字を自動で読み取る', r.auto, 'iPadの中で行うので無料。電池は少し多く使う')}${sel('ocr', '「文字で開く」の読み取り方', r.ocr, [['here', 'iPadの中で（無料）'], ['ai', 'AIで（1ページ約0.13円）']])}${sw('bm', 'ページ上にしおりを表示', r.bm)}
     <h3>表示のしかた</h3>${sw('shadow', '見開きの影を表示', r.shadow)}${sw('art', '読み始めに表紙を見せる', r.art)}${sw('autoBlank', '見開きの位置を空白ページで自動でそろえる', r.autoBlank, '見開きの絵が途中に入っている本で使う')}
@@ -315,7 +316,7 @@ export function menu(C) {
     $('dBody').onchange = e => { const t = e.target, k = t.dataset.k; if (!k) return; setRs({ [k]: t.type === 'checkbox' ? t.checked : t.value }); if (k === 'auto') { if (t.checked) auto(); else if (ocr.auto) ocr.on = false; } apply(); };
     $('dBody').onclick = e => { const m = e.target.dataset.min; if (!m) return; cfg.set('min', +m); e.target.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === e.target)); };
   }
-  function apply() { const r = rs(); rd.tap = { edge: r.edge, dbl: r.dbl !== 'none', up: r.up !== 'none', three: r.three !== 'none' }; $('rLive').hidden = !r.live; $('rGuide').hidden = !r.guide; $('stat').hidden = !r.stat; $('prog').hidden = !r.prog; $('block').hidden = !r.blk; if (!book()) return; look(); tools(); rd.repaint(); bar(); if (rd.shadow !== r.shadow || rd.autoBlank !== r.autoBlank) rd.set(readerOpt(book())); }
+  function apply() { const r = rs(); rd.tap = { edge: r.edge, dbl: r.dbl !== 'none', up: r.up !== 'none', three: r.three !== 'none', hold: r.hold !== 'none' }; $('rLive').hidden = !r.live; $('rGuide').hidden = !r.guide; $('stat').hidden = !r.stat; $('prog').hidden = !r.prog; $('block').hidden = !r.blk; if (!book()) return; look(); tools(); rd.repaint(); bar(); if (rd.shadow !== r.shadow || rd.autoBlank !== r.autoBlank) rd.set(readerOpt(book())); }
   function bar() { const b = book(); if (!b || rd.cur == null) return; const q = (rd.last + 1) / b.pages * 100, i = $('prog').firstElementChild; i.style.width = q + '%'; $('prog').style.direction = b.rtl !== false ? 'rtl' : 'ltr'; $('stat').innerHTML = `<span>${new Date().toLocaleTimeString('ja-JP', { hour: 'numeric', minute: '2-digit' })}</span><span>${rd.last + 1} / ${b.pages}ページ・${Math.round(q)}%</span>`; }
   setInterval(() => !$('stat').hidden && bar(), 20000);
 
@@ -337,5 +338,6 @@ export function menu(C) {
   async function peek(i) {
     const P = C.pdf(), id = book().id, own = await pageText(P, i).catch(() => ''); if (own.length > 5) return { p: i, text: own, boxes: await textBoxes(P, i).catch(() => null) }; const t = (T?.id === id ? T.map.get(i) : null) ?? await S.get('blobs', `t:${id}:${i}`); return t == null ? null : { p: i, text: t, lines: await S.getLines(id, i) };
   }
-  return { peek, need, toc, readN, auto, look, dyn, tools, apply, bar, bmBtn, info, unpop, endLive, act, goBook, near, onDouble: p => rs().dbl === 'zoom' ? rd.toggleZoom(p) : act(rs().dbl), onUp: () => act(rs().up), reset() { T = null; ocr.on = false; ocr = { on: false, err: '' }; outOf = null; endLive(); unpop(); } };
+  const A = asker({ ...C, rs, readPage });
+  return { hold: A.hold, holdTip: A.holdTip, peek, need, toc, readN, auto, look, dyn, tools, apply, bar, bmBtn, info, unpop, endLive, act, goBook, near, onDouble: p => rs().dbl === 'zoom' ? rd.toggleZoom(p) : act(rs().dbl), onUp: () => act(rs().up), reset() { A.end(); T = null; ocr.on = false; ocr = { on: false, err: '' }; outOf = null; endLive(); unpop(); } };
 }

@@ -31,6 +31,20 @@ async function api(body, fn = 'deepbook') {
   const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || `エラー（${r.status}）`);
   spend(d.yen); return d;
 }
+// 答えを少しずつ受け取る（1行ずつのJSON）。on に文字の切れ端を渡す
+async function stream(body, on, signal) {
+  const { data } = await sb.auth.getSession(); const t = data.session?.access_token;
+  if (!t) { if (navigator.onLine) { cfg.set('in', 0); } throw new Error(navigator.onLine ? 'ログインし直してください（設定から）' : 'インターネットにつながっていません'); }
+  let r; try { r = await fetch(`${SB}/functions/v1/deepbook`, { method: 'POST', headers: { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal }); }
+  catch (e) { if (signal?.aborted) throw e; throw new Error('インターネットにつながっていません'); }
+  if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error || `エラー（${r.status}）`); }
+  const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '', end = null;
+  for (;;) {
+    const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true });
+    for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!l) continue; const o = JSON.parse(l); if (o.error) throw new Error(o.error); if (o.t) on(o.t); if (o.done) end = o; }
+  }
+  if (!end) throw new Error('答えが途中で切れました。もう一度試してください'); spend(end.yen); return end;
+}
 function spend(yen) { if (!yen) return; const m = day().slice(0, 7), c = cfg.get('yen', {}); cfg.set('yen', { m, v: (c.m === m ? c.v : 0) + yen }); }
 let syncing, syncT, again;
 function syncSoon(ms = 3000) { clearTimeout(syncT); syncT = setTimeout(sync, ms); }
@@ -207,7 +221,7 @@ const rd = new Reader($('stage'), {
     if (rdy && blockSec >= blockMin() * 60 && z > from && !Ear.playing()) breakCard();
   },
   onTap: () => barId ? barOff() : ui(), onEnd: () => finishCard(), onStroke: addStroke, onMark: id => markBar(id, '', true),
-  onDouble: p => M.onDouble(p), onUp: () => M.onUp(), onThree: d => M.goBook(d), onDraw: () => M.dyn(),
+  onHold: (h, e) => M.hold(h, e), onDouble: p => M.onDouble(p), onUp: () => M.onUp(), onThree: d => M.goBook(d), onDraw: () => M.dyn(),
 });
 rd.marks = i => cur ? S.marks(cur.id).filter(m => m.page === i) : [];
 const ui = (on = !$('reader').classList.contains('ui')) => $('reader').classList.toggle('ui', on);
@@ -226,7 +240,7 @@ async function openBook(id, auto = false) {
     cur = S.book(id) ?? cur;   // 開いている間に届いた、耳で聞いた所も使う
     await rd.load(pdf, { page: cur.page, ...readerOpt(cur), sizes: await S.get('blobs', 's:' + id) });
     { const P = pdf; if (!rd.sizes[cur.pages - 1]) rd.scan().then(z => z && P === pdf && S.put('blobs', z, 's:' + id)).catch(() => {}); }
-    blockSec = 0; back = null; showBack(); startSes(); rdy = true; $('load').hidden = true; resumed = auto; if (auto) { ui(true); toast('前回の続きを開きました'); } heardOn(true); try { wake = await navigator.wakeLock?.request('screen'); } catch {}
+    blockSec = 0; back = null; showBack(); startSes(); rdy = true; $('load').hidden = true; resumed = auto; if (auto) { ui(true); toast('前回の続きを開きました'); } else M.holdTip(); heardOn(true); try { wake = await navigator.wakeLock?.request('screen'); } catch {}
     if (rs().art && !auto && cur.page === 0) await splash(id); if (cur?.id !== id) return;
     if (fresh && rs().guide) guideDlg(true); readMarks(); M.auto(); Ear.show(); nameOpen(id);
   } catch (e) { console.error(e); await leave(); toast('開けませんでした：' + e.message, 1); }
@@ -451,7 +465,7 @@ async function saveNotion(id, to, note, star, date) {
   await S.save('book', id, { noteAt: Date.now() }); return 'Book Listに保存しました';
 }
 
-const M = menu({ idle: () => Date.now() - lastAct, from: b => { const s = span(b); return s && !s.only ? s.a : null; }, when: b => { const s = span(b); return s && Log.say(b, s); }, toast, dlg, shut, rd, api, cur: () => cur, setCur: b => { cur = b; }, pdf: () => pdf, head, ui, leave, openBook, swap, jump, guideDlg, marksDlg, noteDlg, toPdf, pace, md, mins, renderShelf, cov, firstPage: async (id, size) => { const p = await openPdf(id, size); try { return await jpeg(p, 0, 420, .8); } finally { p.destroy(); } } });
+const M = menu({ idle: () => Date.now() - lastAct, from: b => { const s = span(b); return s && !s.only ? s.a : null; }, when: b => { const s = span(b); return s && Log.say(b, s); }, toast, dlg, shut, rd, api, stream, cur: () => cur, setCur: b => { cur = b; }, pdf: () => pdf, head, ui, leave, openBook, swap, jump, guideDlg, marksDlg, noteDlg, toPdf, pace, md, mins, renderShelf, cov, firstPage: async (id, size) => { const p = await openPdf(id, size); try { return await jpeg(p, 0, 420, .8); } finally { p.destroy(); } } });
 const Ear = ear({ $, esc, toast, dlg, shut, cfg, api, mins, ic, sb, SB, spend, sync, rd, book: () => cur, pdf: () => pdf, cover: id => cov.get(id), toc: () => M.toc(), need: (i, f) => M.need(i, f), peek: i => M.peek(i), ui: v => ui(v), reading: () => !$('reader').hidden && rdy, touch: () => { lastAct = Date.now(); } });
 $('rRead').onclick = () => Ear.read();
 $('rEar').onclick = () => Ear.makeDlg();
