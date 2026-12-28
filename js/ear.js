@@ -2,6 +2,8 @@
 import * as S from './store.js';
 import { ends } from './ocr-core.js';
 import { units, align, quiet, level } from './along.js';
+import { of as avOf, onBooks } from './ahead.js';
+import { has as ocrHas } from './ocr.js';
 const wait = ms => new Promise(ok => setTimeout(ok, ms)), FN = 'deepbook-voice', CPS = 5.6;   // 1秒に読む文字数の目安
 const NUM = /^[\s\-–—―・.,．、|()（）]*(?:[0-9０-９]{1,4}|[ivxlcIVXLC]{1,6}|[〇一二三四五六七八九十百]{1,5})[\s\-–—―・.,．、|()（）]*$/;
 // ページの文字から、読み上げないもの（ページ番号・柱・ふりがな）を外す
@@ -83,14 +85,23 @@ export function ear(C) {
     const b = C.book(), P = C.pdf(); if (job && !job.err) return dlg('耳で聞く', `<p>「${esc(job.title)}」の音声を作っています（${job.n} / ${job.all}）。できあがったら、ここから再生できます。</p>`);
     const rd = C.rd, toc = (await C.toc()).filter(x => x.p != null).sort((x, y) => x.p - y.p), lv = toc.length ? Math.min(...toc.map(x => x.d)) : 0, mk = (l, a, z) => ({ title: l, a, z: Math.min(b.pages - 1, z) }), end = (i, f) => { const n = toc.slice(i + 1).find(x => x.p > toc[i].p && f(x)); return (n ? n.p : b.pages) - 1; };
     const chs = [...toc.map((x, i) => ({ ...mk(x.title, x.p, end(i, y => y.d <= x.d)), d: x.d - lv })), ...[10, 20].map(n => ({ ...mk(`${rd.cur + 1}ページから${n}ページ分`, rd.cur, rd.cur + n - 1), d: 0 }))]; let sel = chs.findLastIndex((c, i) => i < toc.length && c.a <= rd.last && c.z >= rd.cur); if (sel < 0) sel = toc.length;
-    let est = 0; const T = await S.texts(b.id), draw = () => {
+    let est = 0, avS = ''; const starts = toc.map(x => [x.p, x.title]); if (avOf(b.id)?.on) { C.Ah().chaps(b.id, starts); avLine(b.id).then(s => { avS = s; if ($('eAs')) $('eAs').textContent = s; }); } const T = await S.texts(b.id), draw = () => {
       const o = opt(), c = chs[sel]; let n = 0, k = 0; for (let i = c.a; i <= c.z; i++) if (T.has(i)) { n += T.get(i).length; k++; } const N = c.z - c.a + 1, len = k ? n / k * N : N * 550, m = len / CPS / 60, _ = est = len, made = list().find(x => x.book === b.id && x.from === c.a && x.to === c.z);
       const mine = list().filter(x => x.book === b.id).sort((x, y) => x.from - y.from);
-      dlg('耳で聞く', `${mine.length ? `<h3>できた音声</h3>${mine.map(x => `<div class="er"><button class="ep" data-pl="${x.id}" aria-label="${esc(x.title)}を再生">${ic(now === x.id && !A.paused ? 'pause' : 'play')}</button><div><b>${esc(x.title)}</b><small>${x.done ? `聞き終えた・${mins(x.sec)}` : x.pos ? `あと${mins(x.sec - x.pos)}` : mins(x.sec)}${x.tier === 'light' ? '・軽い声' : ''}</small></div></div>`).join('')}<h3>新しく作る</h3>` : ''}<label>音声にする所<select id="eC">${chs.map((x, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${'　'.repeat(x.d)}${esc(x.title)}（${x.a + 1}〜${x.z + 1}）</option>`).join('')}</select></label>
+      dlg('耳で聞く', `<label class="sw"><span>続きを自動で用意する<small>この本の続きを、いつも約2時間分、先に音声にしておく。アプリを閉じていても進む</small></span><input type="checkbox" id="eAv" ${avOf(b.id)?.on ? 'checked' : ''}></label><p class="sub" id="eAs">${avS}</p>${mine.length ? `<h3>できた音声</h3>${mine.map(x => `<div class="er"><button class="ep" data-pl="${x.id}" aria-label="${esc(x.title)}を再生">${ic(now === x.id && !A.paused ? 'pause' : 'play')}</button><div><b>${esc(x.title)}</b><small>${x.done ? `聞き終えた・${mins(x.sec)}` : x.pos ? `あと${mins(x.sec - x.pos)}` : mins(x.sec)}${x.tier === 'light' ? '・軽い声' : ''}</small></div></div>`).join('')}<h3>新しく作る</h3>` : ''}<label>音声にする所<select id="eC">${chs.map((x, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${'　'.repeat(x.d)}${esc(x.title)}（${x.a + 1}〜${x.z + 1}）</option>`).join('')}</select></label>
         <h3>声</h3><div class="seg">${[['Kore', '女性'], ['Charon', '男性']].map(([v, l]) => `<button data-v="${v}" class="${o.voice === v ? 'on' : ''}">${l}</button>`).join('')}</div><div class="seg" style="margin-top:8px">${[['natural', '自然な声'], ['light', '軽い声']].map(([v, l]) => `<button data-t2="${v}" class="${o.tier === v ? 'on' : ''}">${l}</button>`).join('')}</div>
         <div class="acts"><button data-k="try">出だしだけ試しに聞く</button></div><div id="eT"></div>
         <p>${N}ページ・聞くと約${Math.max(1, Math.round(m))}分・約${man(Math.round(len))}</p><p id="eQ" class="sub"></p>${made ? '<p class="sub">この所の音声は、もう作ってあります。</p>' : ''}<p class="sub">文字をGoogleに送って声にします。作っている間は、アプリを開いたままにしてください。本は読んでいて大丈夫です。</p><p class="err" id="eE"></p><div class="acts"><button class="primary" data-k="go">この所を音声にする</button></div>`); quota(len, o);
       $('eC').onchange = e => { sel = +e.target.value; draw(); };
+      $('eAv').onchange = async e => {
+        const t = e.target, on = t.checked, line = s => { avS = s; if ($('eAs')) $('eAs').textContent = s; }; t.disabled = true;
+        try {
+          if (!on) { await C.Ah().stop(b.id); line('止めました。できた音声は残っています。'); show(); return; }
+          line('準備しています…'); if (!Q) await ask(); if (!Q.ready) throw new Error('まだ使えません：' + Q.why); await C.need(rd.cur, line);
+          let from = rd.cur; for (let go = true; go;) { const x = list().find(x => x.book === b.id && !x.done && x.from <= from && x.to >= from); go = !!x; if (x) from = x.to + 1; }
+          await C.Ah().start(b.id, from, starts, opt()); line(`${from + 1}ページから用意します。文字の読み取りが済んだ所から、順に音声になります。`); show();
+        } catch (x) { t.checked = !on; line(x.message); } finally { t.disabled = false; }
+      };
       $('dBody').onclick = async e => {
         const t = e.target.closest('button'); if (!t) return; if (t.dataset.pl) { const id = t.dataset.pl; if (now === id && !A.paused) { A.pause(); return draw(); } shut(); return play(id); } if (t.dataset.v) { setOpt({ voice: t.dataset.v }); return draw(); } if (t.dataset.t2) { setOpt({ tier: t.dataset.t2 }); return draw(); } const c = chs[sel], o = opt(), k = t.dataset.k; if (!k) return;
         t.disabled = true; const say2 = s => { if ($('eE')) { $('eE').className = 'sub'; $('eE').textContent = s; } }, bad = x => { t.disabled = false; if ($('eE')) { $('eE').className = 'err'; $('eE').textContent = x.message; } else toast(x.message, 1); };
@@ -126,7 +137,12 @@ export function ear(C) {
   }
   const skip = n => { A.currentTime = Math.max(0, Math.min((A.duration || 1e9) - .5, A.currentTime + n)); bar(); }, next = a => list().filter(x => x.book === a.book && x.from > a.from && has.has(x.id)).sort((x, y) => x.from - y.from)[0];
   A.onplay = () => { const a = S.audio(now); if (a && !heard) heard = { id: S.newId(), start: Date.now(), sec: 0, from: pageAt(a) }; show(); }; A.onpause = () => { keep(); show(); }; A.onseeked = () => bar();
-  A.onended = () => { const a = S.audio(now); keep(true); heard = null; const n = a && next(a); if (n) play(n.id); else { now = null; show(); } };
+  A.onended = () => { const a = S.audio(now); keep(true); heard = null; const n = a && next(a), w = a && coming(a); if (n && (!w || n.from <= w.from)) return void play(n.id); now = null; show(); if (a) follow(a); };
+  // 続きがまだこの端末にないとき：受け取って、そのまま流す。サーバーで作っている途中なら、できるのを待つ
+  const coming = a => list().filter(x => x.book === a.book && x.from > a.from && !x.done && x.up).sort((x, y) => x.from - y.from)[0];
+  async function follow(a) {
+    if (!avOf(a.book)?.on && !coming(a)) return; for (let k = 0; k < 40 && !now; k++) { const n = coming(a); if (n) { if (!has.has(n.id)) await fetchOne(n.id, true); if (now) return; if (has.has(n.id)) return void play(n.id); } else if (k === 0) { toast('続きの音声を用意しています。できたら流します'); await C.sync(); } await wait(n ? 5000 : 15000); if (!n) await C.sync(); }
+  }
   A.onerror = () => { if (now) { toast('この音声を再生できませんでした', 1); now = null; show(); } };
   let lastT = Date.now(); setInterval(() => { const t = Date.now(), d = Math.min(5, (t - lastT) / 1000); lastT = t; if (A.paused || !now) return; if (here()) C.touch(); else if (heard) { heard.sec = Math.round((heard.sec + d) * 10) / 10; } if (++tick % 20 === 0) keep(); bar(); }, 1000);
   addEventListener('pagehide', () => keep()); document.addEventListener('visibilitychange', () => document.hidden && keep());
@@ -163,13 +179,20 @@ export function ear(C) {
   let shown = '';
   async function show() {
     const ks = await S.keys('blobs', IDBKeyRange.bound('a:', 'a:\uffff')); has.clear(); for (const k of ks) has.add(k.slice(2)); for (const k of ks) if (!S.audio(k.slice(2))) { S.del('blobs', k); S.del('blobs', 'y:' + k.slice(2)); } btn();
-    const a = list().sort((x, y) => (x.done || 0) - (y.done || 0) || (y.pos > 0) - (x.pos > 0) || (x.book === y.book ? x.from - y.from : y.at - x.at)); box.hidden = !a.length && !job;
-    const h = `${a.length || job ? '<h2>耳で聞く</h2>' : ''}${job ? `<div class="ej"><p>${job.err ? `「${esc(job.title)}」の音声作りが止まりました：${esc(job.err)}` : `「${esc(job.title)}」の音声を作っています（${job.n} / ${job.all}）`}</p>${job.err ? '<p class="sub">もう一度作ると、できた所の続きから始まります。</p><button data-e="x">閉じる</button>' : `<i><b style="width:${job.n / job.all * 100}%"></b></i>`}</div>` : ''}${a.map(x => { const on = now === x.id && !A.paused, r = x.done ? 0 : x.sec - (x.pos || 0), c = cover(x.book); return `<div class="er${x.done ? ' dn' : ''}"><button class="ep" ${has.has(x.id) ? `data-play="${x.id}"` : `data-get="${x.id}"`} ${getting.has(x.id) || !has.has(x.id) && !x.up ? 'disabled' : ''} aria-label="${has.has(x.id) ? (on ? '止める' : '再生') : '受け取る'}">${ic(has.has(x.id) ? (on ? 'pause' : 'play') : 'down')}</button>${c ? `<img src="${c}" alt="">` : ''}<div><b>${esc(x.title)}</b><small>${esc(x.bt)}</small><small>${getting.has(x.id) ? '受け取っています…' : !has.has(x.id) ? (x.up ? `${mins(x.sec)}・この端末にはまだありません（${(x.size / 1e6).toFixed(1)}MB）` : '作った端末から、まだ送られていません') : x.done ? `聞き終えた・${mins(x.sec)}` : x.pos ? `あと${mins(r)}` : mins(x.sec)}${x.tier === 'light' ? '・軽い声' : ''}</small>${has.has(x.id) && !x.up ? `<button class="link" data-up="${x.id}">iPhoneへ送り直す</button>` : ''}</div><button class="ghost" data-rm="${x.id}" aria-label="消す">${ic('x')}</button></div>`; }).join('')}`;
+    let a = list().sort((x, y) => (x.done || 0) - (y.done || 0) || (y.pos > 0) - (x.pos > 0) || (x.book === y.book ? x.from - y.from : y.at - x.at)); box.hidden = !a.length && !job && !onBooks().length; stateOnce();
+    // 自動で用意している本は、次に聞く1本だけ出す
+    const av = new Map(onBooks().map(v => [v.book, v])), inf = new Map(); for (const [id] of av) { const bk = S.book(id), L = a.filter(x => x.book === id && !x.done && x.to >= (bk.page || 0)).sort((x, y) => x.from - y.from); inf.set(id, { first: L[0]?.id, rest: L.slice(1).reduce((n, x) => n + x.sec - (x.pos || 0), 0), n: a.filter(x => x.book === id).length, bk }); }
+    const all = a; a = a.filter(x => !av.has(x.book) || opened.has(x.book) || inf.get(x.book).first === x.id).sort((x, y) => (av.has(y.book) && inf.get(y.book).first === y.id) - (av.has(x.book) && inf.get(x.book).first === x.id)); const foot = x => { const f = av.has(x.book) && inf.get(x.book); return f && f.first === x.id ? `<small>${f.rest ? `このあと${mins(f.rest)}ほど用意ずみ` : '続きを用意しています'}</small>${f.n > 1 ? `<button class="link" data-all="${x.book}">${opened.has(x.book) ? '1本だけにする' : `全部の回（${f.n}本）`}</button>` : ''}` : ''; };
+    const h = `${a.length || job || av.size ? '<h2>耳で聞く</h2>' : ''}${[...av].filter(([id]) => !inf.get(id).first).map(([id]) => `<div class="ej"><p>「${esc(inf.get(id).bk.title)}」の続きの音声を用意しています。できると、ここに出ます。</p></div>`).join('')}${avErr ? `<p class="err">${esc(avErr)}</p>` : ''}${job ? `<div class="ej"><p>${job.err ? `「${esc(job.title)}」の音声作りが止まりました：${esc(job.err)}` : `「${esc(job.title)}」の音声を作っています（${job.n} / ${job.all}）`}</p>${job.err ? '<p class="sub">もう一度作ると、できた所の続きから始まります。</p><button data-e="x">閉じる</button>' : `<i><b style="width:${job.n / job.all * 100}%"></b></i>`}</div>` : ''}${a.map(x => { const on = now === x.id && !A.paused, r = x.done ? 0 : x.sec - (x.pos || 0), c = cover(x.book); return `<div class="er${x.done ? ' dn' : ''}"><button class="ep" ${has.has(x.id) ? `data-play="${x.id}"` : `data-get="${x.id}"`} ${getting.has(x.id) || !has.has(x.id) && !x.up ? 'disabled' : ''} aria-label="${has.has(x.id) ? (on ? '止める' : '再生') : '受け取る'}">${ic(has.has(x.id) ? (on ? 'pause' : 'play') : 'down')}</button>${c ? `<img src="${c}" alt="">` : ''}<div><b>${esc(x.title)}</b><small>${esc(x.bt)}</small><small>${getting.has(x.id) ? '受け取っています…' : !has.has(x.id) ? (x.up ? `${mins(x.sec)}・この端末にはまだありません（${(x.size / 1e6).toFixed(1)}MB）` : '作った端末から、まだ送られていません') : x.done ? `聞き終えた・${mins(x.sec)}` : x.pos ? `あと${mins(r)}` : mins(x.sec)}${x.tier === 'light' ? '・軽い声' : ''}</small>${foot(x)}${has.has(x.id) && !x.up ? `<button class="link" data-up="${x.id}">iPhoneへ送り直す</button>` : ''}</div><button class="ghost" data-rm="${x.id}" aria-label="消す">${ic('x')}</button></div>`; }).join('')}`;
     if (h !== shown) { shown = h; box.innerHTML = h; } bar();
     // 聞いていない音声は、ホームを開いたときに受け取っておく
-    if (navigator.onLine && cfg.get('in', 0)) { const g = a.find(x => x.up && !x.done && !has.has(x.id) && !tried.has(x.id)); if (g && !getting.size) { tried.add(g.id); fetchOne(g.id, true); } }
+    if (navigator.onLine && cfg.get('in', 0)) { const g = [...all].sort((x, y) => x.book === y.book ? x.from - y.from : 0).find(x => x.up && !x.done && x.to >= (S.book(x.book)?.page || 0) && !has.has(x.id) && !tried.has(x.id)); if (g && !getting.size) { tried.add(g.id); fetchOne(g.id, true); } }
   }
-  const tried = new Set();
+  const tried = new Set(), opened = new Set(); let avErr = '', asked = 0;
+  // 自動で用意している音声の様子
+  const why = (st, id) => { const J = st.jobs.filter(j => !id || j.book === id), bad = J.find(j => j.state === 'err'), w = J.find(j => j.state === 'wait'); if (w && st.used[w.tier] + w.chars > st.max[w.tier]) return '今月の無料枠を使い切ったので、続きの音声は来月になったら作ります。'; if (bad) return `「${bad.title}」の音声を作れませんでした：${bad.err || ''}`; return ''; };
+  async function avLine(id) { try { const st = await C.Ah().state(), v = avOf(id), J = st.jobs.filter(j => j.book === id), n = list().filter(x => x.book === id && !x.done).reduce((s, x) => s + x.sec - (x.pos || 0), 0); return why(st, id) || `${n ? `${mins(n)}ほど用意ずみ。` : ''}${J.some(j => j.state === 'making') ? 'いま続きを作っています。' : ''}${v?.eof ? '本の最後まで文字を預けました。' : `${v?.next ?? 0}ページまで文字を預けました。${await ocrHas() || (C.pdf() && (await S.get('blobs', `t:${id}:${v?.next}`)) != null) ? '' : '文字の情報がない本は、読み取りのデータ（約55MB）がこの端末に入ると先へ進みます。'}`}`; } catch (e) { return e.message; } }
+  function stateOnce() { if (!onBooks().length) { avErr = ''; return; } if (!navigator.onLine || !cfg.get('in', 0) || Date.now() - asked < 6e5) return; asked = Date.now(); C.Ah().state().then(st => { const s = why(st); if (s !== avErr) { avErr = s; show(); } }).catch(() => {}); }
   // 読む画面の「音読」ボタン。この本の音声があるときだけ出す
   function btn() { const b = C.book(), h = !!b && list().some(x => x.book === b.id && has.has(x.id)); $('rRead').hidden = !h; const on = !!here() && !A.paused; $('rRead').innerHTML = `${ic(on ? 'pause' : 'play')}${on ? '止める' : '音読'}`; }
   function bar() {
@@ -181,7 +204,7 @@ export function ear(C) {
   let drag = null; $('mini').addEventListener('input', e => { drag = +e.target.value; bar(); }); $('mini').addEventListener('change', e => { A.currentTime = +e.target.value; drag = null; bar(); });
   $('mini').addEventListener('click', e => { const k = e.target.closest('[data-m]')?.dataset.m; if (k === 'g' && al) { al.follow = true; lit(); } if (k === 'b') skip(-15); if (k === 'f') skip(30); if (k === 'p') A.paused ? A.play() : A.pause(); if (k === 'r') { const R = [1, 1.2, 1.4, 1.6, 1.8, 2, .8], v = R[(R.indexOf(opt().rate) + 1) % R.length]; setOpt({ rate: v }); A.playbackRate = v; bar(); } if (k === 'x') { stop(); lit(); show(); } });
   box.addEventListener('click', async e => {
-    const t = e.target.closest('button'), d = t?.dataset; if (!d) return; if (d.play) { if (now === d.play && !A.paused) A.pause(); else play(d.play); } if (d.get) fetchOne(d.get); if (d.e) { job = null; show(); } if (d.up) { t.disabled = true; upload(d.up).then(() => toast('送りました'), x => toast(x.message, 1)).finally(show); }
+    const t = e.target.closest('button'), d = t?.dataset; if (!d) return; if (d.play) { if (now === d.play && !A.paused) A.pause(); else play(d.play); } if (d.all) { opened.has(d.all) ? opened.delete(d.all) : opened.add(d.all); show(); } if (d.get) fetchOne(d.get); if (d.e) { job = null; show(); } if (d.up) { t.disabled = true; upload(d.up).then(() => toast('送りました'), x => toast(x.message, 1)).finally(show); }
     if (d.rm) { const a = S.audio(d.rm); dlg('音声を消す', `<p>「${esc(a.title)}」の音声を、全部の端末から消します。本と読んだ記録は残ります。</p><div class="acts"><button class="danger" id="erY">消す</button></div>`); $('erY').onclick = async () => { shut(); if (now === a.id) stop(); await S.save('audio', a.id, { deleted: true }); await S.del('blobs', 'a:' + a.id); if (a.up) api({ action: 'del', id: a.id }, FN).catch(() => {}); show(); }; }
   });
   // 再生をやめて片づける。聞いた所は残す
@@ -191,5 +214,7 @@ export function ear(C) {
   new ResizeObserver(() => document.body.style.setProperty('--mini', $('mini').offsetHeight + 'px')).observe($('mini'));
   // 本を閉じるとき
   function close() { if (here()) A.pause(); al = null; C.rd.setHot([]); }
-  return { synced, read, turned, close, enter, btn, show, makeDlg, busy: () => job && !job.err, playing: () => !A.paused };
+  // ストレージの画面から消すとき（クラウドの本体は、もう消してある）
+  async function drop(id) { if (now === id) stop(); if (S.audio(id)) await S.save('audio', id, { deleted: true }); await S.del('blobs', 'a:' + id); show(); }
+  return { drop, synced, read, turned, close, enter, btn, show, makeDlg, busy: () => job && !job.err, playing: () => !A.paused };
 }

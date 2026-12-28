@@ -9,6 +9,7 @@ import { log, span } from './log.js';
 import * as O from './ocr.js';
 import { ear } from './ear.js';
 import * as I from './isbn.js';
+import { ahead } from './ahead.js';
 import { pick, touch, unite, glue } from './pick.js';
 const $ = id => document.getElementById(id), cfg = S.cfg;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -274,7 +275,7 @@ async function finishCard() {
   const dn = cur.status === 'done';
   dlg('最後のページです', `<p>${dn ? '読了ずみの本です。' : '読み終えたら、線を引いた所から読書ノートを作れます。'}</p><div class="acts">${dn ? '<button class="primary grow" data-k="shelf">本棚に戻る</button>' : '<button class="primary grow" data-k="y">読み終えた</button>'}<button class="grow" data-k="n">まだ読む</button></div>${nx ? `<div class="acts"><button class="grow" data-k="next">次の本へ：${esc(nx.title)}</button></div>` : ''}`).onclick = async e => { const k = e.target.dataset.k; if (k === 'n') shut(); if (k === 'y') finish(); if (k === 'shelf') leave(); if (k === 'next') { shut(); M.goBook(1); } };
 }
-async function finish() { const id = cur.id; await S.save('book', id, { status: 'done', finished: Date.now() }); await leave(); try { window.Motion?.confetti?.(); } catch {} noteDlg(id); }
+async function finish() { const id = cur.id; await S.save('book', id, { status: 'done', finished: Date.now() }); endAudio(id); await leave(); try { window.Motion?.confetti?.(); } catch {} noteDlg(id); }
 $('rBack').onclick = leave; $('rDone').onclick = finishCard; $('rGuide').onclick = () => guideDlg(); $('rThumb').onclick = thumbs;
 $('rRange').oninput = e => { $('rPos').textContent = `${+e.target.value + 1} / ${cur.pages}ページ`; }; $('rRange').onchange = e => jump(+e.target.value);
 let back = null;
@@ -292,7 +293,7 @@ function thumbs() {
 
 // ── 奥付のISBNから書名を入れる ──
 const named = c => toast(`「${c.from.slice(0, 18)}」の書名を「${c.to.slice(0, 40)}」にしました`);
-const nameAll = I.queue({ api, on: () => rs().isbn && cfg.get('in', 0), busy: () => !!cur || importing || document.hidden, done: (id, c) => { named(c); if (!$('shelf').hidden && !$('dlg').open) renderShelf(); }, note: (b, k, n) => { if (importing) return; const e = $('imp'); if (!b && k && !cur && !cfg.get('isbnLater', 0)) return needData(e, k); if (b) { e.hidden = false; e.dataset.i = 1; e.innerHTML = `奥付から書名を調べています　${esc(b.title)}（${k}/${n}ページ目）`; } else if (e.dataset.i) { delete e.dataset.i; e.hidden = true; e.innerHTML = ''; } } });
+const nameQ = I.queue({ api, on: () => rs().isbn && cfg.get('in', 0), busy: () => !!cur || importing || document.hidden, done: (id, c) => { named(c); if (!$('shelf').hidden && !$('dlg').open) renderShelf(); }, note: (b, k, n) => { if (importing) return; const e = $('imp'); if (!b && k && !cur && !cfg.get('isbnLater', 0)) return needData(e, k); if (b) { e.hidden = false; e.dataset.i = 1; e.innerHTML = `奥付から書名を調べています　${esc(b.title)}（${k}/${n}ページ目）`; } else if (e.dataset.i) { delete e.dataset.i; e.hidden = true; e.innerHTML = ''; } } });
 // スキャンした本は、読み取りのデータがないと調べられない。受け取るかどうかをたずねる
 function needData(e, n) {
   delete e.dataset.i; e.hidden = false; e.innerHTML = `スキャンした本${n}冊の書名を調べるには、文字の読み取りデータ（約55MB）が要ります。この端末に一度だけ受け取ります。<div class="acts"><button class="primary" data-k="get">受け取る</button><button data-k="later">あとで</button></div>`;
@@ -302,6 +303,7 @@ function needData(e, n) {
   };
 }
 async function getData(say) { if (!navigator.onLine) throw new Error('電波のある所で受け取ってください'); say('文字の読み取りデータを受け取っています…'); await O.warm(p => say(`文字の読み取りデータを受け取っています…${Math.round(p * 100)}%`)); if (!await O.has()) throw new Error('データを受け取れませんでした。もう一度試してください'); }
+const nameAll = async () => { await nameQ(); await Ah.all(); };
 async function nameOpen(id) {
   const P = pdf, ok = () => pdf === P && cur?.id === id; if (!rs().isbn || !I.due(S.book(id)) || !navigator.onLine) return; await new Promise(o => setTimeout(o, 6000)); if (!ok()) return;
   try { const r = await I.run(id, P, api, { go: ok }); if (r.changed) { named(r.changed); if (ok()) { cur = S.book(id); head(); } } } catch (e) { console.warn('isbn', e); }
@@ -471,8 +473,11 @@ async function saveNotion(id, to, note, star, date) {
   await S.save('book', id, { noteAt: Date.now() }); return 'Book Listに保存しました';
 }
 
-const M = menu({ idle: () => Date.now() - lastAct, from: b => { const s = span(b); return s && !s.only ? s.a : null; }, when: b => { const s = span(b); return s && Log.say(b, s); }, toast, dlg, shut, rd, api, stream, cur: () => cur, setCur: b => { cur = b; }, pdf: () => pdf, head, ui, leave, openBook, swap, jump, guideDlg, marksDlg, noteDlg, toPdf, pace, md, mins, renderShelf, cov, firstPage: async (id, size) => { const p = await openPdf(id, size); try { return await jpeg(p, 0, 420, .8); } finally { p.destroy(); } } });
-const Ear = ear({ $, esc, toast, dlg, shut, cfg, api, mins, ic, sb, SB, spend, sync, rd, book: () => cur, pdf: () => pdf, cover: id => cov.get(id), toc: () => M.toc(), need: (i, f) => M.need(i, f), peek: i => M.peek(i), ui: v => ui(v), reading: () => !$('reader').hidden && rdy, touch: () => { lastAct = Date.now(); } });
+const M = menu({ endAudio: id => endAudio(id), idle: () => Date.now() - lastAct, from: b => { const s = span(b); return s && !s.only ? s.a : null; }, when: b => { const s = span(b); return s && Log.say(b, s); }, toast, dlg, shut, rd, api, stream, cur: () => cur, setCur: b => { cur = b; }, pdf: () => pdf, head, ui, leave, openBook, swap, jump, guideDlg, marksDlg, noteDlg, toPdf, pace, md, mins, renderShelf, cov, firstPage: async (id, size) => { const p = await openPdf(id, size); try { return await jpeg(p, 0, 420, .8); } finally { p.destroy(); } } });
+const Ah = ahead({ api, sync, ready: () => cfg.get('in', 0), cur: () => rdy ? cur : null, pdf: () => pdf, busy: () => !!cur || importing || document.hidden, note: s => { if (importing) return; const e = $('imp'); if (s) { e.hidden = false; e.dataset.i = 1; e.textContent = s; } else if (e.dataset.i) { delete e.dataset.i; e.hidden = true; e.innerHTML = ''; } } });
+if (cfg.get('ahRun', 0)) { cfg.set('ahRun', 0); cfg.set('ahOff', 1); }   // 文字を読んでいる途中でアプリが止まったら、本棚での読み取りはやめる（本を開けば読める）
+setInterval(() => { if (cur && rdy && !document.hidden) Ah.all(); }, 45000);
+const Ear = ear({ Ah: () => Ah, $, esc, toast, dlg, shut, cfg, api, mins, ic, sb, SB, spend, sync, rd, book: () => cur, pdf: () => pdf, cover: id => cov.get(id), toc: () => M.toc(), need: (i, f) => M.need(i, f), peek: i => M.peek(i), ui: v => ui(v), reading: () => !$('reader').hidden && rdy, touch: () => { lastAct = Date.now(); } });
 $('rRead').onclick = () => Ear.read();
 $('rEar').onclick = () => Ear.makeDlg();
 
@@ -481,15 +486,38 @@ const mb = n => n >= 1e9 ? (n / 1e9).toFixed(2) + 'GB' : n >= 1e5 ? (n / 1e6).to
 // 消してよいもの（また作れるもの）だけを選んで消す。本・線・記録には触れない
 // ── ストレージ：端末に入っている本と大きさ。読んでいない本のPDFを、まとめて消せる ──
 let stSort = 'big';
+// クラウド（Supabase）にある音声。本ごとにまとめて、いらないものを消す
+const CLOUD = 'deepbook-audio';
+// 読み終えた本・消した本の音声は、クラウドにためておかない（続きの用意も止める）
+async function endAudio(id) {
+  const L = [...S.items.values()].filter(r => r.kind === 'audio' && !r.data.deleted && r.data.book === id).map(r => ({ id: r.id })), av = S.items.get('av-' + id)?.data; if (!L.length && !av?.on) return;
+  try { if (av?.on) await Ah.stop(id); for (const a of L) { await api({ action: 'del', id: a.id }, 'deepbook-voice'); await Ear.drop(a.id); } if (L.length) toast(`この本の音声${L.length}本も、クラウドから消しました`); }
+  catch (e) { console.warn(e); toast('この本の音声を消せませんでした。設定の「クラウドの音声」から消せます', 1); }
+}
+async function cloudDlg() {
+  const seg = '<div class="seg"><button data-c="dev">この端末</button><button class="on" data-c="cloud">クラウド</button></div>', back = () => { $('dBody').onclick = e => { if (e.target.dataset.c === 'dev') storageDlg(); }; };
+  dlg('ストレージ', seg + '<p class="sub" id="clW">クラウドを調べています…</p>'); back(); let F;
+  try { const { data } = await sb.auth.getSession(), u = data.session?.user?.id; if (!u) throw new Error(navigator.onLine ? 'ログインし直してください' : '電波のある所で見られます'); F = []; for (let o = 0; ; o += 1000) { const { data: d, error } = await sb.storage.from(CLOUD).list(u, { limit: 1000, offset: o }); if (error) throw new Error('クラウドを調べられませんでした'); F.push(...d.filter(x => x.id).map(x => ({ id: x.name.replace(/\.mp3$/, ''), path: `${u}/${x.name}`, size: x.metadata?.size ?? 0 }))); if (d.length < 1000) break; } } catch (e) { if ($('clW')) { $('clW').className = 'err'; $('clW').textContent = e.message; } return; }
+  if (!$('clW')) return; const G = new Map(); for (const f of F) { const a = S.audio(f.id), k = a ? a.book : ''; if (!G.has(k)) G.set(k, { t: a ? S.book(a.book)?.title ?? a.bt : '記録のない音声', L: [] }); G.get(k).L.push({ ...f, a }); }
+  const B = [...G.entries()].map(([k, g]) => ({ k, ...g, size: g.L.reduce((n, f) => n + f.size, 0) })).sort((x, y) => y.size - x.size), all = F.reduce((n, f) => n + f.size, 0), on = new Set(), heard = F.filter(f => { const a = S.audio(f.id); return !a || a.done; });
+  const row = f => `<label class="stb"><input type="checkbox" data-f="${f.id}" ${on.has(f.id) ? 'checked' : ''}><span><b>${esc(f.a?.title ?? f.id)}</b><small>${f.a ? `${mins(f.a.sec)}・${f.a.done ? '聞き終えた' : f.a.pos ? '途中まで聞いた' : 'まだ聞いていない'}` : '本棚の記録にはない音声です'}</small></span><em>${mb(f.size)}</em></label>`;
+  dlg('ストレージ', `${seg}<p class="stT"><b>${mb(all)}</b>を使っています<span class="sub">　音声 ${F.length}本</span></p><p class="sub">クラウド（Supabase）にあるのは、耳で聞く音声だけです。本のPDFと、読み取った文字の控えは置いていません。Supabaseの無料の上限は、ほかの自作アプリの分も合わせて1GBです。</p>${heard.length ? `<div class="acts"><button data-c="heard">聞き終えた音声を選ぶ（${heard.length}本・${mb(heard.reduce((n, f) => n + f.size, 0))}）</button></div>` : ''}<div id="clR"></div>${F.length ? '<div class="stF"><p class="sub" id="stN"></p><button class="danger" id="clY" disabled>選んだ音声を消す</button></div><p class="sub">全部の端末から消えます。本と、読んだ記録は残ります。</p>' : '<p class="sub">まだ音声はありません。</p>'}`);
+  const draw = () => { $('clR').innerHTML = B.map(g => `<h3>${esc(g.t)}　${mb(g.size)}</h3>${g.L.sort((x, y) => (x.a?.from ?? 0) - (y.a?.from ?? 0)).map(row).join('')}`).join(''); foot(); }, foot = () => { const y = $('clY'); if (!y) return; y.disabled = !on.size; delete y.dataset.ok; y.textContent = '選んだ音声を消す'; $('stN').textContent = on.size ? `${on.size}本・${mb(F.filter(f => on.has(f.id)).reduce((n, f) => n + f.size, 0))}` : '消す音声を選んでください'; };
+  draw(); $('dBody').onchange = e => { const id = e.target.dataset.f; if (!id) return; e.target.checked ? on.add(id) : on.delete(id); foot(); };
+  $('dBody').onclick = async e => {
+    const c = e.target.dataset.c; if (c === 'dev') return storageDlg(); if (c === 'heard') { for (const f of heard) on.add(f.id); return draw(); } if (e.target.id !== 'clY') return; const y = e.target; if (!y.dataset.ok) { y.dataset.ok = 1; y.textContent = `もう一度押すと、${on.size}本を消します`; return; }
+    y.disabled = true; const L = F.filter(f => on.has(f.id)); try { for (let i = 0; i < L.length; i += 100) { const { error } = await sb.storage.from(CLOUD).remove(L.slice(i, i + 100).map(f => f.path)); if (error) throw new Error('クラウドから消せませんでした'); } for (const f of L) await Ear.drop(f.id); toast(`${L.length}本を消して、${mb(L.reduce((n, f) => n + f.size, 0))}空けました`); } catch (x) { toast(x.message, 1); } cloudDlg();
+  };
+}
 async function storageDlg() {
   dlg('ストレージ', '<p class="sub">大きさを調べています…</p>'); const mine = $('dBody').firstChild; const [fs, x, tool, q, ak] = await Promise.all([S.all('files'), S.textSize(), O.toolSize(), navigator.storage?.estimate?.().catch(() => null), S.keys('blobs', IDBKeyRange.bound('a:', 'a:\uffff'))]); if (!mine.isConnected) return;
   const pdfs = fs.reduce((a, f) => a + f.size, 0), au = ak.reduce((a, k) => a + (S.audio(k.slice(2))?.size || 0), 0), all = pdfs + au + x.bytes + tool, seen = b => Math.max(b.last || 0, b.finished || 0), W = 864e5;
   const parts = [['本のPDF', pdfs, '#1f4e6b'], ['音声', au, '#c98a3c'], ['読み取った文字', x.bytes, '#6d9b7b'], ['OCRの本体', tool, '#a9a49a']], L = fs.map(f => ({ f, b: S.book(f.id) })).filter(o => o.b), on = new Set();
   const ago = t => { if (!t) return 'まだ読んでいない'; const d = Math.floor((Date.now() - t) / W); return d < 1 ? '今日読んだ' : d < 30 ? `${d}日前に読んだ` : d < 365 ? `${Math.floor(d / 30)}か月前に読んだ` : `${Math.floor(d / 365)}年以上読んでいない`; };
   const st = b => b.status === 'done' ? '読了' : b.status === 'reading' ? `読書中 ${Math.round(((b.page || 0) + 1) / b.pages * 100)}%` : '未読';
-  dlg('ストレージ', `<p class="stT"><b>${mb(all)}</b>を使っています${q?.quota ? `<span class="sub">　残りの目安 ${mb(Math.max(0, q.quota - q.usage))}</span>` : ''}</p><div class="stB">${parts.map(([, n, c]) => n ? `<i style="flex:${n / (all || 1)};background:${c}"></i>` : '').join('')}</div><ul class="stL">${parts.map(([l, n, c]) => `<li><i style="background:${c}"></i>${l}<span>${mb(n)}</span></li>`).join('')}</ul>
+  dlg('ストレージ', `<div class="seg"><button class="on" data-c="dev">この端末</button><button data-c="cloud">クラウド</button></div><p class="stT"><b>${mb(all)}</b>を使っています${q?.quota ? `<span class="sub">　残りの目安 ${mb(Math.max(0, q.quota - q.usage))}</span>` : ''}</p><div class="stB">${parts.map(([, n, c]) => n ? `<i style="flex:${n / (all || 1)};background:${c}"></i>` : '').join('')}</div><ul class="stL">${parts.map(([l, n, c]) => `<li><i style="background:${c}"></i>${l}<span>${mb(n)}</span></li>`).join('')}</ul>
     <h3>この端末にある本　${L.length}冊</h3>${L.length ? `<div class="seg"><button data-o="big">大きい順</button><button data-o="old">長く読んでいない順</button></div><div id="stR"></div><div class="stF"><p class="sub" id="stN"></p><button class="danger" id="stY" disabled>選んだ本のPDFを消す</button></div><p class="sub">消えるのは、この端末のPDFだけです。本棚の表示・線・メモ・読んだ記録は残り、同じPDFを入れ直すと続きから読めます。もう一度読む本は、元のPDFがNASなどにあるか確かめてから消してください。</p>` : '<p class="sub">まだありません。</p>'}`);
-  if (!L.length) return;
+  $('dBody').onclick = e => { if (e.target.dataset.c === 'cloud') cloudDlg(); }; if (!L.length) return;
   const draw = () => {
     L.sort((a, b) => stSort === 'big' ? b.f.size - a.f.size : seen(a.b) - seen(b.b) || b.f.size - a.f.size); $('dBody').querySelectorAll('[data-o]').forEach(b => b.classList.toggle('on', b.dataset.o === stSort));
     $('stR').innerHTML = L.map(({ f, b }) => `<label class="stb"><input type="checkbox" data-b="${f.id}" ${on.has(f.id) ? 'checked' : ''}>${cov.get(f.id) ? `<img src="${cov.get(f.id)}" alt="">` : '<i></i>'}<span><b>${esc(b.title)}</b><small>${st(b)}・${ago(seen(b))}</small></span><em>${mb(f.size)}</em></label>`).join('');
@@ -498,7 +526,7 @@ async function storageDlg() {
   await Promise.all(L.map(o => coverOf(o.f.id).catch(() => null))); if (!$('stR')) return; draw(); foot();
   $('dBody').onchange = e => { const id = e.target.dataset.b; if (!id) return; e.target.checked ? on.add(id) : on.delete(id); foot(); };
   $('dBody').onclick = async e => {
-    if (e.target.dataset.o) { stSort = e.target.dataset.o; return draw(); } if (e.target.id !== 'stY') return; const y = e.target; if (Ear.busy()) return toast('音声を作り終わってから消してください', 1);
+    if (e.target.dataset.c === 'cloud') return cloudDlg(); if (e.target.dataset.o) { stSort = e.target.dataset.o; return draw(); } if (e.target.id !== 'stY') return; const y = e.target; if (Ear.busy()) return toast('音声を作り終わってから消してください', 1);
     if (!y.dataset.ok) { y.dataset.ok = 1; y.textContent = `もう一度押すと、${on.size}冊のPDFを消します`; return; }
     y.disabled = true; const n = L.filter(o => on.has(o.f.id)).reduce((a, o) => a + o.f.size, 0), c = on.size; try { for (const id of on) { await coverOf(id); await S.dropFile(id); } toast(`${c}冊のPDFを消して、${mb(n)}空けました`); } catch (z) { toast('消せませんでした：' + z.message, 1); } await renderShelf(); storageDlg();
   };
@@ -513,9 +541,9 @@ async function cacheDlg() {
 const sw = (k, label, on, note = '') => `<label class="sw"><span>${label}${note ? `<small>${note}</small>` : ''}</span><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}></label>`;
 async function settings() {
   const q = await navigator.storage?.estimate?.().catch(() => null), y = cfg.get('yen', {}), fs = await S.all('files'), used = fs.reduce((a, f) => a + f.size, 0), { data } = await sb.auth.getSession();
-  dlg('設定', `<h3>1回の長さ</h3><div class="seg">${[5, 10, 15, 25].map(m => `<button data-min="${m}" class="${m === blockMin() ? 'on' : ''}">${m}分</button>`).join('')}</div><h3>アプリを開いたとき</h3><div class="seg"><button data-res="1" class="${cfg.get('res', 1) ? 'on' : ''}">前回のページをすぐ開く</button><button data-res="0" class="${cfg.get('res', 1) ? '' : 'on'}">本棚を出す</button></div><h3>機能のオン・オフ</h3>${sw('guide', '読む前の一枚', rs().guide, '新しい本を初めて開いたとき、AIが問いと目次を作る。1冊2円くらい')}${sw('isbn', '奥付のISBNから書名を入れる', rs().isbn, 'iPadの中で読み取って調べるので無料。自分で直した書名は変えない')}<h3>ストレージ</h3><p>本 ${fs.length}冊・${(used / 1e9).toFixed(2)}GB${q?.quota ? `<br><span class="sub">使える残りの目安：${((q.quota - q.usage) / 1e9).toFixed(1)}GB</span>` : ''}</p><div class="acts"><button data-k="store">本ごとの大きさを見る・消す</button></div><p class="sub">PDFはこの端末の中だけに入ります。読んだ所・線・記録は、ほかの端末と同じになります。</p><h3>文字の読み取り（OCR）のデータ</h3><p id="czT" class="sub">大きさを調べています…</p><div class="acts"><button data-k="ocrGet" id="ocG" hidden>読み取りデータを受け取る（約55MB）</button><button data-k="cache">キャッシュを消す</button></div><h3>今月のAIの料金</h3><p>約${(y.m === day().slice(0, 7) ? y.v : 0).toFixed(1)}円<span class="sub">（この端末で使った分）</span></p><div class="acts"><button data-k="nas">NASのつなぎ方</button><button data-k="sync">今すぐ同期</button><button data-k="log">${data.session ? 'ログアウト' : 'ログインし直す'}</button></div><p class="sub">${esc(data.session?.user?.email ?? '')}</p>`).onclick = async e => {
+  dlg('設定', `<h3>1回の長さ</h3><div class="seg">${[5, 10, 15, 25].map(m => `<button data-min="${m}" class="${m === blockMin() ? 'on' : ''}">${m}分</button>`).join('')}</div><h3>アプリを開いたとき</h3><div class="seg"><button data-res="1" class="${cfg.get('res', 1) ? 'on' : ''}">前回のページをすぐ開く</button><button data-res="0" class="${cfg.get('res', 1) ? '' : 'on'}">本棚を出す</button></div><h3>機能のオン・オフ</h3>${sw('guide', '読む前の一枚', rs().guide, '新しい本を初めて開いたとき、AIが問いと目次を作る。1冊2円くらい')}${sw('isbn', '奥付のISBNから書名を入れる', rs().isbn, 'iPadの中で読み取って調べるので無料。自分で直した書名は変えない')}<h3>ストレージ</h3><p>本 ${fs.length}冊・${(used / 1e9).toFixed(2)}GB${q?.quota ? `<br><span class="sub">使える残りの目安：${((q.quota - q.usage) / 1e9).toFixed(1)}GB</span>` : ''}</p><div class="acts"><button data-k="store">この端末の中を見る・消す</button><button data-k="cloud">クラウドの音声を見る・消す</button></div><p class="sub">PDFはこの端末の中だけに入ります。読んだ所・線・記録は、ほかの端末と同じになります。</p><h3>文字の読み取り（OCR）のデータ</h3><p id="czT" class="sub">大きさを調べています…</p><div class="acts"><button data-k="ocrGet" id="ocG" hidden>読み取りデータを受け取る（約55MB）</button><button data-k="cache">キャッシュを消す</button></div><h3>今月のAIの料金</h3><p>約${(y.m === day().slice(0, 7) ? y.v : 0).toFixed(1)}円<span class="sub">（この端末で使った分）</span></p><div class="acts"><button data-k="nas">NASのつなぎ方</button><button data-k="sync">今すぐ同期</button><button data-k="log">${data.session ? 'ログアウト' : 'ログインし直す'}</button></div><p class="sub">${esc(data.session?.user?.email ?? '')}</p>`).onclick = async e => {
     const t = e.target.dataset; if (t.min) { cfg.set('min', +t.min); settings(); renderShelf(); } if (t.res) { cfg.set('res', +t.res); settings(); }
-    if (t.k === 'store') storageDlg(); if (t.k === 'cache') cacheDlg(); if (t.k === 'ocrGet') { $('ocG').disabled = true; getData(s => { if ($('czT')) $('czT').textContent = s; }).then(() => { toast('受け取りました'); if ($('ocG')) settings(); nameAll(); }, x => { toast(x.message, 1); if ($('ocG')) settings(); }); } if (t.k === 'nas') nasHelp(); if (t.k === 'sync') { await sync(); toast(S.dirtyRows().length ? 'まだ送れていない記録があります' : '同期しました', S.dirtyRows().length); } if (t.k === 'log') { await sync(); await sb.auth.signOut().catch(() => {}); cfg.set('in', 0); shut(); show('login'); }
+    if (t.k === 'store') storageDlg(); if (t.k === 'cloud') cloudDlg(); if (t.k === 'cache') cacheDlg(); if (t.k === 'ocrGet') { $('ocG').disabled = true; getData(s => { if ($('czT')) $('czT').textContent = s; }).then(() => { toast('受け取りました'); if ($('ocG')) settings(); nameAll(); }, x => { toast(x.message, 1); if ($('ocG')) settings(); }); } if (t.k === 'nas') nasHelp(); if (t.k === 'sync') { await sync(); toast(S.dirtyRows().length ? 'まだ送れていない記録があります' : '同期しました', S.dirtyRows().length); } if (t.k === 'log') { await sync(); await sb.auth.signOut().catch(() => {}); cfg.set('in', 0); shut(); show('login'); }
   };
   $('dBody').onchange = e => { const k = e.target.dataset.k; if (k !== 'guide' && k !== 'isbn') return; setRs({ [k]: e.target.checked }); $('rGuide').hidden = !rs().guide; if (k === 'isbn' && e.target.checked) nameAll(); };
   Promise.all([S.textSize(), O.toolSize()]).then(([x, t]) => { if ($('ocG') && !$('ocG').disabled) $('ocG').hidden = !!t; if ($('czT') && !$('ocG')?.disabled) $('czT').innerHTML = `読み取った文字：${mb(x.bytes)}${x.pages ? `（${x.books}冊・${x.pages}ページ）` : ''}<br>OCRの本体：${t ? mb(t) + '（一度入れたらそのまま使います）' : 'まだ受け取っていません'}`; }).catch(() => {});
