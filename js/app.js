@@ -40,14 +40,17 @@ async function sync() {
     for (let more = true, n = 0; more && n < 30; n++) {
       const rows = S.dirtyRows(), r = await api({ action: 'sync', since: cfg.get('rev', 0), rows: rows.map(({ id, kind, data, updated }) => ({ id, kind, data, updated })) });
       const ch = await S.applyRemote(rows, r.rows); cfg.set('rev', r.rev); more = r.more || rows.length === 300;
-      if (ch && !$('shelf').hidden) renderShelf(); if (ch) heardOn();
+      if (ch && !$('shelf').hidden) renderShelf(); if (ch) { heardOn(); Ear.synced(); }
     }
   } catch (e) { console.warn('sync', e); } finally { syncing = false; if (again) { again = false; syncSoon(); } }
 }
 S.setOnDirty(() => syncSoon());
-// 本を開いている間に、別の端末で聞いた分が届いたとき
-function heardOn() {
-  const b = cur && S.book(cur.id); if (!b || !rdy || !b.earAt || b.earAt === cur.earAt || b.page <= rd.last || $('dlg').open) return; const p = b.page; cur = b;
+// 別の端末で耳で聞いた分が届いたとき（本を開いている途中に届いたときも）。1回の聞いた分につき1度だけ知らせる
+const byEar = b => !!b?.earAt && b.last - b.earAt < 2000;   // 最後に進めたのが耳で聞いたとき
+function heardOn(open = false) {
+  const b = cur && S.book(cur.id); if (!b || !rdy || !byEar(b) || $('dlg').open) return; const seen = cfg.get('earSeen', {}); if (seen[b.id] === b.earAt) return;
+  cfg.set('earSeen', { ...seen, [b.id]: b.earAt }); const p = b.page; cur = b; if (p < rd.cur) return;
+  if (p <= rd.last) return void toast(open ? `耳で聞いた続きの${p + 1}ページから開きました` : `耳で${p + 1}ページまで聞いています。このページからです`);
   dlg('続きから読む', `<p>耳で${p + 1}ページまで聞いています。そこから読みますか？</p><div class="acts"><button class="primary" id="hoY">${p + 1}ページへ移る</button><button id="hoN">今のページのまま</button></div>`); $('hoY').onclick = () => { shut(); jump(p); }; $('hoN').onclick = shut;
 }
 
@@ -199,7 +202,7 @@ const rd = new Reader($('stage'), {
   onPage(a, z) {
     if (!cur) return; lastAct = Date.now(); M.endLive(); if (rdy) barOff(); const from = cur.page; cur = S.book(cur.id);
     if (rdy && resumed && from !== a) { resumed = false; ui(false); }
-    if (rdy) { if (ses) { const o = ses; ses.to = z; setTimeout(() => { if (ses === o && rd.pdf && rd.cur === a) { o.seen.add(a); o.seen.add(z); } }, 2000); } if (from !== a) { S.save('book', cur.id, { page: z, status: cur.status === 'done' ? 'done' : 'reading', last: Date.now(), started: cur.started || Date.now() }); cur = S.book(cur.id); } }
+    if (rdy) { if (ses) { const o = ses; ses.to = z; setTimeout(() => { if (ses === o && rd.pdf && rd.cur === a) { o.seen.add(a); o.seen.add(z); } }, 2000); } if (from !== a) { S.save('book', cur.id, { page: z, pageA: a, status: cur.status === 'done' ? 'done' : 'reading', last: Date.now(), started: cur.started || Date.now() }); cur = S.book(cur.id); } }
     $('rRange').value = a; pos(a, z); M.bmBtn(); M.bar(); M.dyn(); Ear.turned(a, z);
     if (rdy && blockSec >= blockMin() * 60 && z > from && !Ear.playing()) breakCard();
   },
@@ -220,9 +223,10 @@ async function openBook(id, auto = false) {
     if (cur.crop === undefined) { const c = await findCrop(pdf).catch(() => null); await S.save('book', id, { crop: c }); cur = S.book(id); }
     if (cur.dir === undefined && !cur.rtlSet) { const v = await findDir(pdf).catch(() => null), was = cur.rtl !== false; await S.save('book', id, { dir: v, ...(v === null ? {} : { rtl: v }) }); cur = S.book(id); if (v !== null && v !== was) { head(); M.tools(); if (cur.status !== 'unread') setTimeout(() => cur?.id === id && toast(v ? '縦書きの本なので、左へ進む向きにしました' : '横書きの本なので、右へ進む向きにしました'), auto ? 4500 : 1500); } }
     const fresh = !cur.guide && cur.status === 'unread';
+    cur = S.book(id) ?? cur;   // 開いている間に届いた、耳で聞いた所も使う
     await rd.load(pdf, { page: cur.page, ...readerOpt(cur), sizes: await S.get('blobs', 's:' + id) });
     { const P = pdf; if (!rd.sizes[cur.pages - 1]) rd.scan().then(z => z && P === pdf && S.put('blobs', z, 's:' + id)).catch(() => {}); }
-    blockSec = 0; back = null; showBack(); startSes(); rdy = true; $('load').hidden = true; resumed = auto; if (auto) { ui(true); toast('前回の続きを開きました'); } try { wake = await navigator.wakeLock?.request('screen'); } catch {}
+    blockSec = 0; back = null; showBack(); startSes(); rdy = true; $('load').hidden = true; resumed = auto; if (auto) { ui(true); toast('前回の続きを開きました'); } heardOn(true); try { wake = await navigator.wakeLock?.request('screen'); } catch {}
     if (rs().art && !auto && cur.page === 0) await splash(id); if (cur?.id !== id) return;
     if (fresh && rs().guide) guideDlg(true); readMarks(); M.auto(); Ear.show(); nameOpen(id);
   } catch (e) { console.error(e); await leave(); toast('開けませんでした：' + e.message, 1); }

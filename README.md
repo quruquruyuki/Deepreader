@@ -14,5 +14,6 @@
 - 本棚：`img/shelf-*.jpg`（自作の木目。1段の高さは css の `--rh`）。フォルダは `dp_items` の kind = folder、本は `book.folder` にフォルダのidを持つ（1段だけ、入れ子なし）
 - 音読：`js/along.js`。音声の無音と句読点を突き合わせて時刻を割り出す（音の大きさは blobs の y: に保存）
 - 耳で聞く：`js/ear.js`（文字の掃除・分割・作る・再生）、`js/mp3-worker.js`、関数 `deepbook-voice`（Google Cloud TTS：自然な声＝Chirp 3 HD 月100万字、軽い声＝WaveNet 月400万字まで無料。鍵は GOOGLE_TTS_KEY、文字数は表 dp_tts_usage で数える）、置き場は Storage `deepbook-audio`（非公開）、記録は kind = audio。端末の中は blobs の a:（MP3）と w:（作りかけ）
+- 耳と目の続き：耳で聞いた所は book.page（と earAt）に入り、iPadで開くとそのページから（開いている途中に届いたら聞く、1回の分につき1度だけ。端末ごとの既読は localStorage `db_earSeen`）。逆に本で読み進めた所（book.pageA＝見ていた最初のページ）が聞いた所より先なら、音声はそのページの頭から流す
 - 全アプリ共通の動き `/motion/` を読み込む（読む画面は `data-m-off`）
 - ファイルを足したら `sw.js` の FILES と V（版）も直す
