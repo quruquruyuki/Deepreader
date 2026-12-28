@@ -105,14 +105,19 @@ export function ear(C) {
   }
   // ── 聞く ──
   let now = null, url = null, heard = null, tick = 0; const has = new Set(), getting = new Set();
-  const pageAt = a => { let p = a.from; for (const [q, s] of a.marks ?? []) if (s <= A.currentTime + .5) p = q; return p; };
+  const pageOf = (a, t) => { let p = a.from; for (const [q, s] of a.marks ?? []) if (s <= t + .5) p = q; return p; }, pageAt = a => pageOf(a, A.currentTime);
+  // 本（iPadなど）で、聞いた所より先まで読んでいたら、読んだページの頭から流す
+  const readFrom = (a, pos) => {
+    const b = S.book(a.book); if (!b || a.done || b.last - (b.earAt || 0) < 2000) return null; const p = b.pageA ?? b.page ?? 0;
+    if (p < a.from || p > a.to || p <= pageOf(a, pos)) return null; const t = (a.marks ?? []).find(([q]) => q >= p)?.[1]; return t != null && t > pos + 5 ? { t, p } : null;
+  };
   function keep(fin) {
     if (!now) return; const a = S.audio(now); if (!a) return; const pos = fin ? a.sec : Math.round(A.currentTime), p = fin ? a.to : pageAt(a), b = S.book(a.book); S.save('audio', now, { pos, done: fin || a.done && pos > a.sec - 20 || false });
     if (b && heard?.sec >= 10 && p > (b.page || 0) && !here()) S.save('book', b.id, { page: p, earAt: Date.now(), last: Date.now(), ...(b.status === 'done' ? {} : { status: 'reading', started: b.started ?? Date.now() }) });
     if (heard?.sec >= 15) S.save('session', heard.id, { book: a.book, start: heard.start, end: Date.now(), sec: heard.sec, from: heard.from, to: p, pages: 0, ear: 1 });
   }
   async function play(id, go = true, from = null) {
-    if (now === id && from != null) A.currentTime = from; if (now !== id) { keep(); const a = S.audio(id), d = await S.get('blobs', 'a:' + id); if (!d) return fetchOne(id); if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(new Blob([d], { type: 'audio/mpeg' })); now = id; heard = null; A.src = url; A.playbackRate = A.defaultPlaybackRate = opt().rate; const at = from ?? (a.done || a.pos > a.sec - 5 ? 0 : a.pos || 0); A.onloadedmetadata = () => { if (at) A.currentTime = at; A.playbackRate = opt().rate; }; meta(a); }
+    if (now === id && from != null) A.currentTime = from; if (now !== id) { keep(); const a = S.audio(id), d = await S.get('blobs', 'a:' + id); if (!d) return fetchOne(id); if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(new Blob([d], { type: 'audio/mpeg' })); now = id; heard = null; A.src = url; A.playbackRate = A.defaultPlaybackRate = opt().rate; let at = from ?? (a.done || a.pos > a.sec - 5 ? 0 : a.pos || 0); const rf = from == null && readFrom(a, at); if (rf) { at = rf.t; toast(`本で読んだ${rf.p + 1}ページから流します`); } A.onloadedmetadata = () => { if (at) A.currentTime = at; A.playbackRate = opt().rate; }; meta(a); }
     if (go) await A.play().catch(e => { if (e.name !== 'AbortError') toast('もう一度、再生を押してください'); }); bar();
   }
   function meta(a) {
@@ -128,6 +133,8 @@ export function ear(C) {
   async function fetchOne(id, quiet) {
     if (getting.has(id)) return; getting.add(id); show(); try { const { url } = await api({ action: 'get', id }, FN), r = await fetch(url); if (!r.ok) throw new Error('受け取れませんでした'); await S.put('blobs', await r.arrayBuffer(), 'a:' + id); has.add(id); if (!quiet) toast('受け取りました。再生を押すと聞けます'); } catch (e) { if (!quiet) toast('音声を受け取れませんでした：' + e.message, 1); } finally { getting.delete(id); show(); }
   }
+  // 止めている間に、別の端末で本を読み進めた分が届いたとき
+  function synced() { const a = now && A.paused && !here() && S.audio(now); if (!a) return; const rf = readFrom(a, A.currentTime); if (!rf) return; A.currentTime = rf.t; toast(`本で読んだ${rf.p + 1}ページから流します`); bar(); }
   // ── 音読：本を開いたまま聞いて、読んでいる所に色をつける ──
   let al = null;   // { id, us, S, Z, n, follow, want }
   const here = () => { const b = C.book(), a = now && S.audio(now); return a && b && a.book === b.id && C.reading() ? a : null; };
@@ -184,5 +191,5 @@ export function ear(C) {
   new ResizeObserver(() => document.body.style.setProperty('--mini', $('mini').offsetHeight + 'px')).observe($('mini'));
   // 本を閉じるとき
   function close() { if (here()) A.pause(); al = null; C.rd.setHot([]); }
-  return { read, turned, close, enter, btn, show, makeDlg, busy: () => job && !job.err, playing: () => !A.paused };
+  return { synced, read, turned, close, enter, btn, show, makeDlg, busy: () => job && !job.err, playing: () => !A.paused };
 }
