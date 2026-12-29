@@ -24,7 +24,7 @@ export function trailer(C) {
     }
     const v = of(id), b = S.book(id); if (!v?.on || v.pre || !b) return 'stop'; if (now) now.say = '予告編を組み立てています';  fresh();
     const { pre, yen } = await api({ action: 'pre', title: b.title, author: b.author, toc: (b.guide?.toc ?? []).map(t => t.title), notes: v.notes }, FN); if (!of(id)?.on) return 'stop';
-    await save(id, { pre, on: false, err: '', tries: 0, yen: (of(id).yen || 0) + yen, preAt: Date.now() }); if (!b.question) { await S.save('book', id, { question: pre.big.q }); } C.renew(id);
+    await save(id, { pre, on: false, err: '', tries: 0, yen: (of(id).yen || 0) + yen, preAt: Date.now() }); C.renew(id);
     C.sync(); fresh(); if (!view) toast(`「${b.title.slice(0, 20)}」の予告編ができました`); return 'done';
   }
   // 本棚では足りない文字を読みながら、読む画面では開いている本の読み取りずみの分だけ進める
@@ -61,21 +61,30 @@ export function trailer(C) {
   const seg = globalThis.Intl?.Segmenter ? new Intl.Segmenter('ja', { granularity: 'word' }) : null;
   const ph = s => { if (!seg) return esc(s); let o = '', was = ''; for (const { segment: w } of seg.segment(s)) { if (was && !/^[ぁ-んー、。，．！？」』）〜%]+$/.test(w) && !/[「『（]$/.test(was) && !(/[ァ-ヶー]$/.test(was) && /^[ァ-ヶー]/.test(w)) && !(/[一-龥0-9０-９]$/.test(was) && /^[一-龥0-9０-９]/.test(w))) o += '<wbr>'; o += esc(w); was = w; } return `<span class="kp">${o}</span>`; };
   const pgs = (id, p) => p ? `<button class="tpp" data-p="${p - 1}">${C.label(id, p - 1)}ページ</button>` : '';
+  // この本で分かること（答えのページが本にあるものだけ）。選んだものを、読む目的（book.question）にする
+  const goals = (id, v) => v.pre.gains.map((x, i) => `<button data-g="${i}" aria-pressed="${S.book(id).question === x.t}">${ph(x.t)}</button>`).join('');
+  async function choose(id, i) { await S.save('book', id, { question: of(id).pre.gains[i].t }); await save(id, { goal: i }); C.renew(id); C.sync(); }
+  const goal = id => { const b = S.book(id), q = b?.question; return q && of(id)?.pre && !(b.guide?.questions ?? []).includes(q) ? q : ''; };   // 目次だけから作った前の問いは、本に答えがあるとは限らないので使わない
+  // 本を開いたとき、本文の上に読む目的を数秒だけ出す（待たせない・めくるじゃまをしない）
+  function greet(id) {
+    const q = goal(id); if (!q) return; $('greet')?.remove(); const d = document.createElement('div'); d.id = 'greet'; d.setAttribute('role', 'status'); d.innerHTML = `<small>読む目的</small>${ph(q)}`; $('reader').append(d);
+    setTimeout(() => { d.classList.add('off'); setTimeout(() => d.remove(), 400); }, 4000);
+  }
   function preSlides(id, v) {
     const p = v.pre, b = S.book(id), u = C.cover(id), pk = v.picks ?? [];
     return [
       `<div class="t1">${u ? `<img src="${u}" alt="">` : ''}<div><h2>${ph(p.big.q)}</h2><p>${esc(p.big.s)}</p><p class="tbk">${esc(b.title)}${b.author ? `<br>${esc(b.author)}` : ''}</p></div></div>`,
       `<h3>この本に書いてあること</h3><ol class="tl">${p.shocks.map(x => `<li>${ph(x.t)}</li>`).join('')}</ol><p class="tn">なぜそうなるのかは、本の中にあります。</p>`,
-      `<h3>読み終わるころには</h3><ul class="tl">${p.gains.map(x => `<li>${ph(x)}</li>`).join('')}</ul>`,
+      `<h3>この本で分かること。何を知るために読む？</h3><div class="tq goal">${goals(id, v)}</div><p class="tn">1つ選ぶと、それが読む目的になります。答えは、必ずこの本の中にあります。</p>`,
       `<h3>こんな場面、ありませんか</h3>${p.you.map(x => `<div class="ty"><h4>${ph(x.s)}</h4><p>${esc(x.t)}</p></div>`).join('')}`,
-      `<h3>先に、答えを予想する</h3>${p.quiz.map((q, i) => `<div class="tq"><p>${esc(q.q)}</p><div>${q.o.map((o, j) => `<button data-q="${i}" data-o="${j}" aria-pressed="${pk[i] === j}">${esc(o)}</button>`).join('')}</div></div>`).join('')}<p class="tn">当たりかどうかは、読み終わった後の答え合わせで分かります。</p><div class="ta"><button class="go" data-k="read">${b.page > 0 && b.status !== 'done' ? '続きから読む' : '1ページ目から読む'}</button><button data-k="toc">目次を見る</button></div>`,
+      `<h3>先に、答えを予想する</h3>${p.quiz.map((q, i) => `<div class="tq"><p>${esc(q.q)}</p><div>${q.o.map((o, j) => `<button data-q="${i}" data-o="${j}" aria-pressed="${pk[i] === j}">${esc(o)}</button>`).join('')}</div></div>`).join('')}<p class="tn">当たりかどうかは、読み終わった後の答え合わせで分かります。</p>${goal(id) ? '' : '<p class="tn">読む目的は、3枚目で選べます。</p>'}<div class="ta"><button class="go" data-k="read">${b.page > 0 && b.status !== 'done' ? '続きから読む' : '1ページ目から読む'}</button><button data-k="toc">目次を見る</button></div>`,
     ];
   }
   function postSlides(id, v) {
     const p = v.pre, a = v.post, pk = v.picks ?? [], ans = p.quiz.filter((_, i) => pk[i] != null).length, hit = p.quiz.filter((q, i) => pk[i] === q.a).length, ms = S.marks(id).filter(m => m.text).slice(0, 4);
     return [
       `<h3>予想の答え合わせ</h3>${ans ? `<p class="tz"><b>${hit}</b> / ${p.quiz.length}問 当たり</p>` : '<p class="tn">予想はまだ選んでいませんでした。答えはこちらです。</p>'}${p.quiz.map((q, i) => `<div class="tr"><p>${esc(q.q)}</p><p class="ok">${esc(q.o[q.a])}</p>${pk[i] != null && pk[i] !== q.a ? `<p class="no">あなたの予想：${esc(q.o[pk[i]])}</p>` : ''}<p class="tw">${esc(q.w)}${pgs(id, q.p)}</p></div>`).join('')}`,
-      `<h3>${ph(p.big.q)}</h3><h2>${ph(a.s)}</h2><p class="lg">${esc(a.l)}</p>${a.because.map(x => `<p class="tw">${esc(x.t)}${pgs(id, x.p)}</p>`).join('')}${a.mine ? `<div class="ty"><h4>あなたの問い：${esc(S.book(id).question || '')}</h4><p>${esc(a.mine)}</p></div>` : ''}`,
+      `${a.mine ? `<h3>読む目的：${ph(a.mine.q)}</h3><h2>${ph(a.mine.s)}</h2><p class="lg">${esc(a.mine.l)}${a.mine.p.map(x => pgs(id, x)).join('')}</p><div class="ty"><h4>${ph(p.big.q)}</h4><p><b>${esc(a.s)}</b></p><p>${esc(a.l)}</p></div>` : `<h3>${ph(p.big.q)}</h3><h2>${ph(a.s)}</h2><p class="lg">${esc(a.l)}</p>`}${a.because.map(x => `<p class="tw">${esc(x.t)}${pgs(id, x.p)}</p>`).join('')}`,
       `<h3>あの話の種明かし</h3>${p.shocks.map(x => `<div class="tr"><p class="ok">${esc(x.t)}</p><p class="tw">${esc(x.r)}${pgs(id, x.p)}</p></div>`).join('')}`,
       `<h3>覚えておきたいこと</h3><ol class="tl sm">${a.keys.map(x => `<li>${ph(x.t)}${pgs(id, x.p)}</li>`).join('')}</ol>${ms.length ? `<h3 class="t2">あなたが線を引いた所</h3>${ms.map(m => `<p class="tm">${esc(m.text.slice(0, 90))}${m.text.length > 90 ? '…' : ''}${pgs(id, m.page + 1)}</p>`).join('')}` : ''}`,
       `<h3>明日からやること</h3><h2>${ph(a.act.t)}</h2><p class="lg">${esc(a.act.n)}</p><p class="tn">${esc(a.act.w)}</p><div class="ta"><button class="go" data-k="note">読書ノートを作る</button><button data-k="x">閉じる</button></div>`,
@@ -93,18 +102,19 @@ export function trailer(C) {
   const making = new Set();
   async function makePost(id) {
     if (making.has(id)) return; making.add(id); const v = of(id), b = S.book(id); if (view) { view.err = ''; draw(); }
-    try { const { post, yen } = await api({ action: 'post', title: b.title, question: b.question, pre: { big: v.pre.big }, notes: v.notes, marks: S.marks(id).filter(m => m.text).map(m => ({ text: m.text, memo: m.memo })) }, FN); await save(id, { post, yen: (of(id).yen || 0) + yen, postAt: Date.now() }); C.sync(); if (view?.id === id) draw(); else toast('答え合わせができました'); }
+    try { const { post, yen } = await api({ action: 'post', title: b.title, question: goal(id), pre: { big: v.pre.big }, notes: v.notes, marks: S.marks(id).filter(m => m.text).map(m => ({ text: m.text, memo: m.memo })) }, FN); await save(id, { post, yen: (of(id).yen || 0) + yen, postAt: Date.now() }); C.sync(); if (view?.id === id) draw(); else toast('答え合わせができました'); }
     catch (e) { if (view?.id === id) { view.err = `作れませんでした：${e.message}`; draw(); } else toast(e.message, 1); } finally { making.delete(id); }
   }
   function close() { view = null; box.hidden = true; box.innerHTML = ''; C.dark(false); }
   box.addEventListener('click', async e => {
     const t = e.target.closest('button'); if (!t || !view) return; const { id, k: w } = view, d = t.dataset;
     if (d.q) { const pk = [...(of(id).picks ?? [])]; pk[+d.q] = +d.o; await save(id, { picks: Array.from({ length: of(id).pre.quiz.length }, (_, i) => pk[i] ?? null) }); t.parentElement.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === t)); return; }
+    if (d.g) { await choose(id, +d.g); t.parentElement.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === t)); return; }
     if (d.p) { close(); return C.go(id, +d.p); }
     if (d.k === 'n') to(pos() + 1); if (d.k === 'p') to(pos() - 1); if (d.k === 'x') close(); if (d.k === 'again') makePost(id);
     if (d.k === 'note') { close(); C.noteDlg(id); } if (d.k === 'read') { close(); C.read(id); } if (d.k === 'toc') { close(); C.toc(id); }
   });
   document.addEventListener('keydown', e => { if (!view) return; if (e.key === 'Escape') { close(); e.stopImmediatePropagation(); } else if (!view.wait && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { to(pos() + (e.key === 'ArrowRight' ? 1 : -1)); e.stopImmediatePropagation(); e.preventDefault(); } }, true);
   addEventListener('resize', () => { if (view && !view.wait) mark(); });
-  return { all, start, stop, drop, card, open, of, on: () => !!view, ready: id => !!of(id)?.pre, isNew: id => !!of(id)?.pre && !of(id).seen };
+  return { greet, goal, choose, all, start, stop, drop, card, open, of, on: () => !!view, ready: id => !!of(id)?.pre, isNew: id => !!of(id)?.pre && !of(id).seen };
 }

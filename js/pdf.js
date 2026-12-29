@@ -6,6 +6,7 @@ async function pdfjs() {
   if (!lib) { lib = await import('../vendor/pdfjs/pdf.min.mjs'); lib.GlobalWorkerOptions.workerSrc = u('pdf.worker.min.mjs'); }
   return lib;
 }
+export const warm = () => { pdfjs().catch(() => {}); };   // 本を開く前に、PDFの部品を読んでおく
 export async function openPdf(id, size) {
   const L = await pdfjs(), read = fileReader(id, size);
   const range = new L.PDFDataRangeTransport(size, null);

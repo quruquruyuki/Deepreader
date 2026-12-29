@@ -79,6 +79,7 @@ ${GUARD}`, "notes", obj({ notes: arr(obj({ page: int, kind: { type: "string", en
 const listOf = (notes: Note[]) => notes.map((n, i) => `${i}: [${n.p}ページ・${KIND[n.k] ?? "主張"}] ${n.t}`).join("\n");
 const notesOf = (b: any): Note[] => (b.notes ?? []).slice(0, 900).map((n: any) => ({ p: Number(n.p) || 0, k: String(n.k), t: cut(n.t, 200) }));
 const at = (N: Note[], i: unknown) => { const n = N[Number(i)]; return n ? n.p : null; };
+const pagesOf = (N: Note[], a: any) => [...new Set((a ?? []).map((i: unknown) => at(N, i)).filter((p: any) => p !== null))].slice(0, 4) as number[];
 
 async function pre(b: any) {
   const N = notesOf(b); if (N.length < 5) throw new Error("本の文字から、予告編にする内容を拾えませんでした");
@@ -92,36 +93,37 @@ ${(b.toc ?? []).slice(0, 60).map((t: string) => cut(t, 80)).join("\n") || "な�
 ${listOf(N)}
 </本の要点>
 <読む人>${READER}</読む人>
-- big：1枚目。この本全体が答えようとしている、一番大きな問い。question は35字以内で、読む人が自分に聞かれたと感じる言い方。sub は、なぜこの問いが気になるのかを60字以内
+- big：1枚目。この本が読む人に突きつける問い。question は35字以内で、自分に聞かれたと感じる言い方。書名を言いかえただけの問い（『読書について』なら「読書とは何か」）にはしない。本の中身を読んだからこそ出せる問いにする。sub は、なぜこの問いが気になるのかを60字以内
 - shocks：2枚目。意外な話を3つ。note はもとになった要点の番号。tease は40字以内で、意外な事実だけを言い切り、理由や結論は伏せる。reveal は種明かし（なぜそうなのか）を120字以内。3つは本の前半・中ほど・後半から選ぶ
-- gains：3枚目。読み終わるとできるようになること、分かるようになることを3つ。各30字以内、「〜できる」「〜が分かる」の形
+- gains：3枚目。この本を読むと分かることを5つ。読む人はこの中から1つを選び、それを読む目的にする。text は35字以内で「〜が分かる」「〜できる」の形。答えが要点にはっきり書かれているものだけにし、notes にその答えが書かれている要点の番号を1〜4個入れる。書名の言いかえや、本全体の大ざっぱな説明にしない。5つは中身が重ならないようにし、仕事で使えるやり方、人との関わり方、考え方が変わる話などを混ぜる。答えそのものは書かない
 - you：4枚目。読む人の仕事・チーム・家庭で「あるある」と思う場面を2つ。scene は場面を30字以内、text はその場面にこの本がどう関わるかを70字以内。答えは言わない
-- quiz：5枚目。本を読む前に答えを予想する問題を3問。q は45字以内、options は3つ（各25字以内、どれもありそうで、長さや言い方をそろえる）、answer は正解の番号（0〜2）、why は本に書かれている理由を100字以内、note はもとの要点の番号。shocks と同じ話は使わない。先に見せる big や shocks から答えが分からないようにする
+- quiz：5枚目。本を読む前に答えを予想する問題を3問。q は45字以内、options は3つ（各25字以内、どれもありそうで、長さや言い方をそろえる）、answer は正解の番号（0〜2）、why は本に書かれている理由を100字以内、note はもとの要点の番号。shocks と同じ話は使わない。先に見せる big や shocks や gains から答えが分からないようにする
 - 書かれている要点だけを使う。盛らない。「衝撃」「驚き」のような言葉で飾らず、中身で引きつける。です・ます調か体言止め。記号や絵文字は使わない
 - 要点の番号やページ番号は、文の中に書かない
 ${GUARD}`, "trailer", obj({
     big: obj({ question: str, sub: str }),
     shocks: arr(obj({ tease: str, reveal: str, note: int })),
-    gains: arr(str),
+    gains: arr(obj({ text: str, notes: arr(int) })),
     you: arr(obj({ scene: str, text: str })),
     quiz: arr(obj({ q: str, options: arr(str), answer: int, why: str, note: int })),
   }), 5000);
   const shocks = (out.shocks ?? []).filter((x: any) => x.tease && at(N, x.note) !== null).slice(0, 3).map((x: any) => ({ t: cut(x.tease, 120), r: cut(x.reveal, 300), p: at(N, x.note) }));
+  const gains = (out.gains ?? []).map((x: any) => ({ t: cut(x.text, 90), p: pagesOf(N, x.notes) })).filter((x: any) => x.t && x.p.length).slice(0, 5);   // 答えのページが本にあるものだけ
   const quiz = (out.quiz ?? []).filter((x: any) => x.q && (x.options ?? []).length === 3 && x.answer >= 0 && x.answer < 3 && at(N, x.note) !== null).slice(0, 3).map((x: any) => {
     const o = x.options.map((t: string, i: number) => ({ t: cut(t, 80), ok: i === x.answer, r: Math.random() })).sort((a: any, c: any) => a.r - c.r);   // 正解の位置がかたよらないように混ぜる
     return { q: cut(x.q, 140), o: o.map((y: any) => y.t), a: o.findIndex((y: any) => y.ok), w: cut(x.why, 260), p: at(N, x.note) };
   });
-  if (!out.big?.question || shocks.length < 2 || quiz.length < 2) throw new Error("予告編がうまく作れませんでした");
-  return { pre: { big: { q: cut(out.big.question, 100), s: cut(out.big.sub, 200) }, shocks, gains: (out.gains ?? []).slice(0, 4).map((x: string) => cut(x, 90)), you: (out.you ?? []).slice(0, 3).map((x: any) => ({ s: cut(x.scene, 90), t: cut(x.text, 200) })), quiz }, yen };
+  if (!out.big?.question || shocks.length < 2 || quiz.length < 2 || gains.length < 2) throw new Error("予告編がうまく作れませんでした");
+  return { pre: { big: { q: cut(out.big.question, 100), s: cut(out.big.sub, 200) }, shocks, gains, you: (out.you ?? []).slice(0, 3).map((x: any) => ({ s: cut(x.scene, 90), t: cut(x.text, 200) })), quiz }, yen };
 }
 
 async function post(b: any) {
   const N = notesOf(b), P = b.pre ?? {}; if (N.length < 5 || !P.big) throw new Error("答え合わせの材料がありません");
   const marks = (b.marks ?? []).slice(0, 60).map((m: any) => `・${cut(m.text, 200)}${m.memo ? `（本人のメモ：${cut(m.memo, 100)}）` : ""}`).join("\n");
-  const { out, yen } = await claude("trailer_model", "claude-sonnet-5-6", `本を読み終わった人のための「答え合わせ」を作り、必ず answers ツールで渡してください。読む前に見た問いに、本の内容で答えます。
+  const { out, yen } = await claude("trailer_model", "claude-sonnet-5-6", `本を読み終わった人のための「答え合わせ」を作り、必ず answers ツールで渡してください。読む前に見た問いと、本人が選んだ読む目的に、本の内容で答えます。
 <書名>${cut(b.title, 120)}</書名>
 <読む前に見た一番大きな問い>${cut(P.big.q, 100)}</読む前に見た一番大きな問い>
-<本人が選んだ問い>${b.question && b.question !== P.big.q ? cut(b.question, 120) : "なし"}</本人が選んだ問い>
+<本人が選んだ読む目的>${cut(b.question, 120) || "なし"}</本人が選んだ読む目的>
 <本の要点（番号: [ページ・種類] 内容）>
 ${listOf(N)}
 </本の要点>
@@ -129,18 +131,19 @@ ${listOf(N)}
 ${marks || "なし"}
 </本人が線を引いた所>
 <読んだ人>${READER}</読んだ人>
+- mine：本人が選んだ読む目的への、この本からの答え。short は40字以内で言い切る。long は具体的に160字以内。notes は答えが書かれている要点の番号を1〜4個。目的が「なし」なら short と long は空文字、notes は空の配列。本に答えがなければ、ないと書く
 - answer：一番大きな問いへの、この本の答え。short は40字以内で言い切る。long はその筋道を160字以内
-- mine：本人が選んだ問いへの、この本からの答えを120字以内。「なし」なら空文字。本に答えがなければ、ないと書く
 - because：answer を支える話を2〜3個。text は60字以内、note は要点の番号
 - keys：この本で覚えておきたいことを3個。text は45字以内、note は要点の番号。線を引いた所があれば、それに近いものを優先する
-- action：明日の仕事や家で試せる、小さな行動を1つだけ。what は40字以内、when は「いつ・どの場面で」を30字以内、why は本のどの考えにもとづくかを60字以内
+- action：明日の仕事や家で試せる、小さな行動を1つだけ。読む目的に近いものにする。what は40字以内、when は「いつ・どの場面で」を30字以内、why は本のどの考えにもとづくかを60字以内
 - 書かれている要点だけを使う。盛らない。です・ます調か体言止め。記号や絵文字は使わない。要点の番号やページ番号は文の中に書かない
 ${GUARD}`, "answers", obj({
-    answer: obj({ short: str, long: str }), mine: str, because: arr(obj({ text: str, note: int })), keys: arr(obj({ text: str, note: int })), action: obj({ what: str, when: str, why: str }),
+    mine: obj({ short: str, long: str, notes: arr(int) }), answer: obj({ short: str, long: str }), because: arr(obj({ text: str, note: int })), keys: arr(obj({ text: str, note: int })), action: obj({ what: str, when: str, why: str }),
   }), 4000);
   const L = (a: any[], n: number) => (a ?? []).filter((x) => x.text && at(N, x.note) !== null).slice(0, n).map((x) => ({ t: cut(x.text, 160), p: at(N, x.note) }));
   if (!out.answer?.short || !out.action?.what) throw new Error("答え合わせがうまく作れませんでした");
-  return { post: { s: cut(out.answer.short, 120), l: cut(out.answer.long, 400), mine: cut(out.mine, 300), because: L(out.because, 3), keys: L(out.keys, 4), act: { t: cut(out.action.what, 120), n: cut(out.action.when, 90), w: cut(out.action.why, 160) } }, yen };
+  const mine = b.question && out.mine?.short ? { q: cut(b.question, 120), s: cut(out.mine.short, 120), l: cut(out.mine.long, 400), p: pagesOf(N, out.mine.notes) } : null;
+  return { post: { s: cut(out.answer.short, 120), l: cut(out.answer.long, 400), mine, because: L(out.because, 3), keys: L(out.keys, 4), act: { t: cut(out.action.what, 120), n: cut(out.action.when, 90), w: cut(out.action.why, 160) } }, yen };
 }
 
 Deno.serve(async (req) => {
