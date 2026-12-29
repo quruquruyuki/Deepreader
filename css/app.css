@@ -5,7 +5,7 @@
 :root { --sat:env(safe-area-inset-top); } @media (display-mode:standalone) and (min-width:700px) and (min-height:600px) { :root { --sat:max(env(safe-area-inset-top),16px); } }
 html:has(#shelf.wood:not([hidden])), html:has(#shelf.wood:not([hidden])) body { background:#683b19; }
 #edge { animation:none !important; transition:none !important; transform:none !important; translate:none !important; opacity:1 !important; margin:0 !important; position:fixed; top:0; left:0; right:0; height:12px; z-index:2147483647; pointer-events:none; -webkit-background-clip:text; background-clip:text; }
-/* iPadは、上へ送ったものが時計の後ろにぼけて透ける。見出しを画面の外の上まで伸ばして、隠す */
+/* 上のメニューは固定せず、棚と一緒に流す。上へ引っぱったときと時計の後ろに地の色が出ないよう、画面の外の上まで伸ばす */
 #shelf header::before { content:""; position:absolute; left:0; right:0; bottom:100%; height:80px; background:#fff; pointer-events:none; }
 html, body { margin:0; touch-action:manipulation; overscroll-behavior:none; }
 body { font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans CJK JP",sans-serif; color:var(--fg); background:var(--bg); font-size:16px; line-height:1.7; }
@@ -27,7 +27,7 @@ label > input, label > textarea, label > select { margin-top:4px; color:var(--fg
 #login { min-height:100dvh; display:grid; place-items:center; padding:24px; }
 #login form { width:min(400px,100%); } #login h1 { margin:0; font-size:26px; } #login .primary { width:100%; margin-top:20px; }
 
-#shelf header { position:sticky; top:0; z-index:3; display:flex; gap:8px; align-items:center; background:#fff; border-bottom:1px solid var(--line); padding:calc(var(--sat) + 14px) 20px 10px; }
+#shelf header { position:relative; z-index:3; display:flex; gap:8px; align-items:center; background:#fff; border-bottom:1px solid var(--line); padding:calc(var(--sat) + 14px) 20px 10px; }
 #shelf h1 { font-size:18px; margin:0; flex:1; }
 #shelf main { max-width:920px; margin:0 auto; padding:24px 20px calc(env(safe-area-inset-bottom) + 48px); }
 #shelf h2 { font-size:16px; margin:36px 0 12px; }
@@ -131,7 +131,7 @@ dialog[open] { display:flex; flex-direction:column; } dialog::backdrop { backgro
 #shelf.wood { background:#683b19; min-height:100vh; min-height:100dvh; } #shelf.wood main { max-width:none; padding:0; }
 .wood #filt { margin:0; padding:12px 20px 2px; background:#683b19 url(../img/shelf-top.jpg) 0 0/100% auto; color:#fff; } .wood #chips { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; margin:10px -20px 0; padding:0 20px; } .wood #chips button { flex:none; background:rgba(255,255,255,.1); border-color:transparent; color:#fff; } .wood #chips button.on, #shelf.wood .seg button.on { background:#f6ead6; color:#3d2110; border-color:#f6ead6; }
 .wood .seg button { background:rgba(255,255,255,.1); border-color:transparent; color:#fff; } .wood #fq, .wood #fs { background:#f6ead6; border-color:transparent; color:#2b1709; }
-.shelf { --rh:236px; --pl:30px; --cw:128px; display:grid; grid-template-columns:repeat(auto-fill,minmax(var(--cw),1fr)); grid-auto-rows:var(--rh); align-content:start; padding:0 max(2.6vw,14px); min-height:calc(100dvh - 150px); padding-bottom:env(safe-area-inset-bottom); background:url(../img/shelf-m.jpg) 0 0/100% var(--rh) repeat-y; }
+.shelf { --rh:236px; --pl:30px; --cw:128px; display:grid; grid-template-columns:repeat(auto-fill,minmax(var(--cw),1fr)); grid-auto-rows:var(--rh); align-content:start; padding:0 max(2.6vw,14px); min-height:100dvh; padding-bottom:env(safe-area-inset-bottom); background:url(../img/shelf-m.jpg) 0 0/100% var(--rh) repeat-y; }
 .shelf.s { --rh:160px; --pl:20px; --cw:84px; background-image:url(../img/shelf-s.jpg); } .shelf.l { --rh:336px; --pl:34px; --cw:190px; background-image:url(../img/shelf-l.jpg); }
 .shelf > p { grid-column:1/-1; color:#fff; margin:0; padding-top:40px; text-align:center; text-shadow:0 1px 3px #000; }
 .sb { min-width:0; height:var(--rh); display:flex; flex-direction:column; padding:20px 8px 0; -webkit-touch-callout:none; user-select:none; -webkit-user-select:none; } .shelf.s .sb { padding:14px 5px 0; }
