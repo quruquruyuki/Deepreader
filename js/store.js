@@ -92,6 +92,12 @@ export function save(kind, id, patch) {
   items.set(id, r); onDirty();
   return put('items', r);
 }
+// 本の記録を、もとの場所ごと空にする。「消した」印だけ残すのは、ほかの端末に消したことを伝えるため（行ごと消すと、ほかの端末から戻ってくる）
+export const rowsOf = id => [...items.values()].filter(r => (r.id === id || r.data.book === id));
+export async function wipe(id) {
+  for (const old of rowsOf(id)) { const r = { id: old.id, kind: old.kind, data: { deleted: true }, updated: Math.max(Date.now(), old.updated + 1), dirty: 1 }; items.set(r.id, r); await put('items', r); }
+  onDirty();
+}
 export const dirtyRows = () => [...items.values()].filter(r => r.dirty).slice(0, 300);
 export async function applyRemote(sent, rows) {
   for (const s of sent) { const r = items.get(s.id); if (r && r.updated === s.updated) { r.dirty = 0; await put('items', r); } }
