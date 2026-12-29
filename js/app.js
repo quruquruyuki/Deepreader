@@ -1,3 +1,4 @@
+import { hush } from './calm.js';
 import * as S from './store.js';
 import { openPdf, draw, free, jpeg, findCrop, findDir, warm } from './pdf.js';
 import { Reader, cropMark } from './reader.js';
@@ -118,7 +119,17 @@ function label(b, i) {
 // fol = 開いているフォルダ、sel = 選んでいる本、into = 選び終わったら入れるフォルダ
 let fol = null, sel = null, into = null, shown = [];
 const cov = new Map(), noCov = new Set(); let have = new Set();
-async function coverOf(id) { if (!cov.has(id)) cov.set(id, await S.get('blobs', 'c:' + id)); return cov.get(id); }
+// 表紙は、端末の中（c:）が元の大きさ、クラウド（記録の cover）が小さい控え。端末にないときは控えを出す。自分で選んだ表紙（pick）は、選んだ端末と同じものをほかの端末でも出す
+const cvOf = id => { const r = S.items.get('cv-' + id); return r && !r.data.deleted && r.data.img ? r.data : null; }, cvMine = () => cfg.get('cvAt', {});
+async function coverOf(id) { const r = cvOf(id); if (r?.pick && cvMine()[id] !== r.at) cov.set(id, r.img); else if (!cov.get(id)) cov.set(id, await S.get('blobs', 'c:' + id) ?? r?.img); return cov.get(id); }
+async function smallCover(url) { await hush(); const im = new Image(); im.src = url; await im.decode(); const k = Math.min(1, 280 / im.naturalWidth), c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); await hush(); return c.toDataURL('image/jpeg', .6); }
+async function setCover(id, url) { const at = Date.now(), img = await smallCover(url); await S.put('blobs', url, 'c:' + id); cfg.set('cvAt', { ...cvMine(), [id]: at }); cov.delete(id); await S.save('cover', 'cv-' + id, { book: id, img, at, pick: true, deleted: false }); }
+// まだ控えのない表紙を、1枚ずつクラウドへ
+let sending = false; const cvNg = new Set();
+async function sendCovers() {
+  if (sending || !cfg.get('in', 0) || !navigator.onLine) return; sending = true;
+  try { for (const b of S.books()) { if (cur || document.hidden) break; if (cvOf(b.id) || cvNg.has(b.id)) continue; const u = await S.get('blobs', 'c:' + b.id); if (!u) continue; try { const img = await smallCover(u); if (S.book(b.id) && !cvOf(b.id)) await S.save('cover', 'cv-' + b.id, { book: b.id, img, at: Date.now(), deleted: false }); } catch (e) { console.warn('cover', e); cvNg.add(b.id); } } } finally { sending = false; }
+}
 let flt = '', fq = ''; const inF = (b, k) => !k || (k[0] === 's' && k[1] === ':') ? !k || (b.status || 'unread') === k.slice(2) : (k === 'fav' ? b.fav : k === 'bm' ? b.bm?.length : k[0] === 'g' ? b.genre === k.slice(2) : (b.tags ?? []).includes(k.slice(2)));
 const Log = log({ esc, mins, cfg, box: $('week'), cover: b => cov.get(b.id) ? `<img src="${cov.get(b.id)}" alt="">` : `<span class="nc">${esc(b.title.slice(0, 8))}</span>` });
 // 中身が前と同じなら触らない（作り直すと、絵が描き直されて画面がちらつく）
@@ -158,7 +169,7 @@ async function renderShelf() {
   const fo = fs.find(f => f.id === fol); $('fHead').hidden = !fo || wide; if (fo) paint('fHead', `<button data-up>‹ 本棚</button><b>${esc(fo.name)}</b><button data-fadd>この棚に本を入れる</button><button data-fren>名前を変える</button><button data-fdel>フォルダをなくす</button>`);
   $('mkF').hidden = !!fol; $('edB').textContent = sel ? 'やめる' : '選ぶ'; $('pick').hidden = !sel; if (sel) $('pick').innerHTML = `<b>${sel.size}冊</b><button data-psel>${a.length && a.every(b => sel.has(b.id)) ? '全部外す' : '全部選ぶ'}</button><span class="sp"></span>${into ? `<button class="primary" data-pin ${sel.size ? '' : 'disabled'}>「${esc(fs.find(f => f.id === into)?.name ?? '')}」に入れる</button>` : `${[...sel].some(id => inn(S.book(id) ?? {})) ? '<button data-pout>フォルダから出す</button>' : ''}<button class="primary" data-pmove ${sel.size ? '' : 'disabled'}>フォルダに入れる</button>`}`;
   const all = cfg.get('tab', 'home') === 'all'; for (const k of ['hero', 'earW', 'week', 'lists', 'earL', 'lists2']) $(k).hidden = all; $('all').hidden = !all; $('shelf').classList.toggle('wood', all); tint(); if (!all) { $('fHead').hidden = true; $('pick').hidden = true; } $('filt').hidden = !all || !bs.length; for (const x of $('tab').children) x.setAttribute('aria-selected', (x.dataset.tab === 'all') === all);
-  heal(bs);
+  heal(bs).then(sendCovers);
 }
 // 表紙がない本は、1ページ目から作る
 let healing = false;
@@ -224,7 +235,7 @@ $('file').onchange = async e => {
       if (old && await S.get('files', old.id)) { ok++; continue; }
       id = old?.id ?? S.newId(); await S.saveFile(id, f, st);
       const pdf = await openPdf(id, f.size);
-      try { await S.put('blobs', await jpeg(pdf, 0, 420, .8), 'c:' + id); cov.delete(id); if (!old) { const m = f.name.replace(/\.pdf$/i, '').normalize('NFC').match(/^\s*[\[［【(（](.+?)[\]］】)）]\s*(.+)$/); await S.save('book', id, { title: m ? m[2].trim() : f.name.replace(/\.pdf$/i, '').normalize('NFC'), author: m ? m[1].trim() : '', file: f.name, size: f.size, pages: pdf.numPages, page: 0, status: 'unread', added: Date.now(), folder: fol, rtl: true, spread: 'auto', cropMode: 'auto' }); } }
+      try { if (!cvOf(id)?.pick) { await S.put('blobs', await jpeg(pdf, 0, 420, .8), 'c:' + id); cov.delete(id); } if (!old) { const m = f.name.replace(/\.pdf$/i, '').normalize('NFC').match(/^\s*[\[［【(（](.+?)[\]］】)）]\s*(.+)$/); await S.save('book', id, { title: m ? m[2].trim() : f.name.replace(/\.pdf$/i, '').normalize('NFC'), author: m ? m[1].trim() : '', file: f.name, size: f.size, pages: pdf.numPages, page: 0, status: 'unread', added: Date.now(), folder: fol, rtl: true, spread: 'auto', cropMode: 'auto' }); } }
       finally { pdf.destroy(); }
       ok++; if (!old) added.push(id);
     } catch (x) { console.warn(x); if (id) await S.dropFile(id).catch(() => {}); bad.push(`${f.name}：${x.message || '読めませんでした'}`); }
@@ -504,7 +515,7 @@ async function saveNotion(id, to, note, star, date) {
     let hit = {}; try { const r = await api({ action: 'searchBooks', q: b.title }, 'book-clip'); hit = r.items.find(x => { const a = norm(x.title), k = norm(b.title); return a && (a.includes(k) || k.includes(a)); }) ?? {}; } catch {}
     const { book } = await api({ action: 'newBook', title: b.title, author: b.author || hit.author || '', year: +(b.issued || '').slice(0, 4) || hit.year, app: '自炊', finishDay: date, description: hit.description || '' }, 'book-clip');
     to = { id: book.id, url: book.url }; await S.save('book', id, { notion: to.id, url: to.url });
-    try { const c = await S.get('blobs', 'c:' + id); if (c) { const f = new FormData(); f.append('action', 'uploadCover'); f.append('pageId', to.id); f.append('file', await (await fetch(c)).blob(), 'cover.jpg'); await api(f, 'book-clip'); } } catch (e) { console.warn('cover', e); }
+    try { const c = await coverOf(id); if (c) { const f = new FormData(); f.append('action', 'uploadCover'); f.append('pageId', to.id); f.append('file', await (await fetch(c)).blob(), 'cover.jpg'); await api(f, 'book-clip'); } } catch (e) { console.warn('cover', e); }
     if (score) await api({ action: 'updateBook', pageId: to.id, info: { score } }, 'book-clip');
   } else {
     await S.save('book', id, { notion: to.id, url: to.url }); const { info } = await api({ action: 'bookInfo', pageId: to.id }, 'book-clip'), up = { ...(score ? { score } : {}), ...(date && !info.finish ? { finish: date } : {}) };
@@ -516,7 +527,7 @@ async function saveNotion(id, to, note, star, date) {
   await S.save('book', id, { noteAt: Date.now() }); return 'Book Listに保存しました';
 }
 
-const M = menu({ autoDlg: b => autoDlg(b), trail: id => Tr.card(id), trailOn: id => !!Tr.of(id), trailDrop: id => Tr.drop(id), endAudio: id => endAudio(id), idle: () => Date.now() - lastAct, from: b => { const s = span(b); return s && !s.only ? s.a : null; }, when: b => { const s = span(b); return s && Log.say(b, s); }, toast, dlg, shut, rd, api, stream, cur: () => cur, setCur: b => { cur = b; }, pdf: () => pdf, head, ui, leave, openBook, swap, jump, guideDlg, marksDlg, noteDlg, toPdf, pace, md, mins, renderShelf, cov, firstPage: async (id, size) => { const p = await openPdf(id, size); try { return await jpeg(p, 0, 420, .8); } finally { p.destroy(); } } });
+const M = menu({ autoDlg: b => autoDlg(b), trail: id => Tr.card(id), trailOn: id => !!Tr.of(id), trailDrop: id => Tr.drop(id), endAudio: id => endAudio(id), idle: () => Date.now() - lastAct, from: b => { const s = span(b); return s && !s.only ? s.a : null; }, when: b => { const s = span(b); return s && Log.say(b, s); }, toast, dlg, shut, rd, api, stream, cur: () => cur, setCur: b => { cur = b; }, pdf: () => pdf, head, ui, leave, openBook, swap, jump, guideDlg, marksDlg, noteDlg, toPdf, pace, md, mins, renderShelf, cov, coverOf, setCover, firstPage: async (id, size) => { const p = await openPdf(id, size); try { return await jpeg(p, 0, 420, .8); } finally { p.destroy(); } } });
 function shelfNote(s) { if (importing) return; const e = $('imp'); if (s) { e.hidden = false; e.dataset.i = 1; e.textContent = s; } else if (e.dataset.i) { delete e.dataset.i; e.hidden = true; e.innerHTML = ''; } }
 const Ah = ahead({ api, sync, ready: () => cfg.get('in', 0), cur: () => rdy ? cur : null, pdf: () => pdf, busy: () => !!cur || importing || document.hidden, note: s => shelfNote(s) });
 if (cfg.get('ahRun', 0)) { cfg.set('ahRun', 0); cfg.set('ahOff', 1); }   // 文字を読んでいる途中でアプリが止まったら、本棚での読み取りはやめる（本を開けば読める）
@@ -556,9 +567,9 @@ async function cloudDlg() {
   const B = [...G.entries()].map(([k, g]) => ({ k, ...g, size: g.L.reduce((n, f) => n + f.size, 0) })).sort((x, y) => y.size - x.size), all = F.reduce((n, f) => n + f.size, 0), on = new Set(), heard = F.filter(f => { const a = S.audio(f.id); return !a || a.done; }), recs = records(), ron = new Set();
   const row = f => `<label class="stb"><input type="checkbox" data-f="${f.id}" ${on.has(f.id) ? 'checked' : ''}><span><b>${esc(f.a?.title ?? f.id)}</b><small>${f.a ? `${mins(f.a.sec)}・${f.a.done ? '聞き終えた' : f.a.pos ? '途中まで聞いた' : 'まだ聞いていない'}` : '本棚の記録にはない音声です'}</small></span><em>${mb(f.size)}</em></label>`;
   dlg('ストレージ', `${seg}<p class="stT"><b>${mb(all + recs.reduce((n, g) => n + g.size, 0))}</b>を使っています<span class="sub">　音声 ${F.length}本・本の記録 ${recs.length}冊</span></p><p class="sub">クラウド（Supabase）にあるのは、耳で聞く音声と、本の記録です。本のPDFと、読み取った文字の控えは置いていません。Supabaseの無料の上限は、ほかの自作アプリの分も合わせて、音声が1GB、記録が500MBです。</p><div id="clA"><h2>音声</h2>${heard.length ? `<div class="acts"><button data-c="heard">聞き終えた音声を選ぶ（${heard.length}本・${mb(heard.reduce((n, f) => n + f.size, 0))}）</button></div>` : ''}<div id="clR"></div>${F.length ? '<div class="stF"><p class="sub" id="stN"></p><button class="danger" id="clY" disabled>選んだ音声を消す</button></div><p class="sub">全部の端末から消えます。本と、読んだ記録は残ります。</p>' : '<p class="sub">まだ音声はありません。</p>'}</div>
-    <div id="clB"><h2>本の記録</h2>${recs.length ? `<p class="sub">線・しおり・読んだページ・読んだ時間・予告編などです。小さいので、空きを作るために消す必要はありません。</p><div id="rcR"></div><div class="stF"><p class="sub" id="rcN"></p><button class="danger" id="rcY" disabled>選んだ本の記録を消す</button></div><p class="sub">本棚からも、全部の端末から消えます。この端末のPDFと、その本の音声も消えます。ホームの読んだ時間からも引かれます。元には戻せません。</p>` : '<p class="sub">まだありません。</p>'}</div>`);
+    <div id="clB"><h2>本の記録</h2>${recs.length ? `<p class="sub">線・しおり・読んだページ・読んだ時間・予告編・小さい表紙などです。小さいので、空きを作るために消す必要はありません。</p><div id="rcR"></div><div class="stF"><p class="sub" id="rcN"></p><button class="danger" id="rcY" disabled>選んだ本の記録を消す</button></div><p class="sub">本棚からも、全部の端末から消えます。この端末のPDFと、その本の音声も消えます。ホームの読んだ時間からも引かれます。元には戻せません。</p>` : '<p class="sub">まだありません。</p>'}</div>`);
   const draw = () => { $('clR').innerHTML = B.map(g => `<h3>${esc(g.t)}　${mb(g.size)}</h3>${g.L.sort((x, y) => (x.a?.from ?? 0) - (y.a?.from ?? 0)).map(row).join('')}`).join(''); foot(); }, foot = () => { const y = $('clY'); if (!y) return; y.disabled = !on.size; delete y.dataset.ok; y.textContent = '選んだ音声を消す'; $('stN').textContent = on.size ? `${on.size}本・${mb(F.filter(f => on.has(f.id)).reduce((n, f) => n + f.size, 0))}` : '消す音声を選んでください'; };
-  const what = g => [g.gone ? '本棚から削除ずみ' : '', g.n.mark ? `線 ${g.n.mark}本` : '', g.n.bm ? `しおり ${g.n.bm}` : '', g.n.sec ? `読んだ時間 ${mins(g.n.sec)}` : '', g.n.trailer ? '予告編' : '', g.n.old ? `消した線の残り ${g.n.old}` : ''].filter(Boolean).join('・') || '書名とページだけ';
+  const what = g => [g.gone ? '本棚から削除ずみ' : '', g.n.mark ? `線 ${g.n.mark}本` : '', g.n.bm ? `しおり ${g.n.bm}` : '', g.n.sec ? `読んだ時間 ${mins(g.n.sec)}` : '', g.n.trailer ? '予告編' : '', g.n.cover ? '表紙' : '', g.n.old ? `消した線の残り ${g.n.old}` : ''].filter(Boolean).join('・') || '書名とページだけ';
   const rfoot = () => { const y = $('rcY'); if (!y) return; y.disabled = !ron.size; delete y.dataset.ok; y.textContent = '選んだ本の記録を消す'; $('rcN').textContent = ron.size ? `${ron.size}冊` : '消す本を選んでください'; };
   if (recs.length) $('rcR').innerHTML = recs.map(g => `<label class="stb"><input type="checkbox" data-r="${g.id}"><span><b>${esc(g.t)}</b><small>${what(g)}</small></span><em>${mb(g.size)}</em></label>`).join('');
   draw(); rfoot(); $('dBody').onchange = e => { const rc = e.target.dataset.r; if (rc) { e.target.checked ? ron.add(rc) : ron.delete(rc); return rfoot(); } const id = e.target.dataset.f; if (!id) return; e.target.checked ? on.add(id) : on.delete(id); foot(); };
@@ -626,7 +637,7 @@ const autoSum = () => { const on = k => rs()[k] !== false, n = AUTO.flatMap(g =>
 function flow() {
   const li = (t, d, k) => `<li><b>${t}${k ? `<i class="${rs()[k] !== false ? 'on' : ''}">${rs()[k] !== false ? 'オン' : 'オフ'}</i>` : ''}</b><span>${d}</span></li>`, ol = a => `<ul class="fl2">${a.join('')}</ul>`;
   return `<details class="how"><summary>本を追加してから読み終わるまでの動き</summary>
-    <h4>追加したとき</h4>${ol([li('表紙を作り、余白と縦書き・横書きを調べる', '無料。iPadの中で'), li('予告編を作っておく', '約8円。1分ほど', 'pre')])}
+    <h4>追加したとき</h4>${ol([li('表紙を作り、余白と縦書き・横書きを調べる', '無料。iPadの中で。小さい表紙だけクラウドにも置いて、ほかの端末でも出す'), li('予告編を作っておく', '約8円。1分ほど', 'pre')])}
     <h4>本棚を開いている間</h4>${ol([li('奥付から書名と著者を入れる', '無料。iPadの中で、最大17ページ。分かったら本棚の上に知らせが出る', 'isbn')])}
     <h4>本を開いたとき</h4>${ol([li('すぐ本文を出す', '下のことは全部裏でやるので、待たずに読めます'), li('読む目的を数秒出す', '無料。予告編で目的を選ぶか、自分で書いた本だけ', 'greet'), li('5秒ほどあと：本の文字を読み取り始める', '無料。検索やコピーに使う。文字入りのPDFではしない。本を閉じると止まり、次は続きから', 'auto'), li('12秒ほどあと：目次を読み取る', '約1円。初めて開いたときに1回だけ。章へ飛ぶ・章ごとの音声に使う', 'guide')])}
     <h4>読んでいる間</h4>${ol([li('線を引いた文を文字にする', '無料。まずiPadの中で読む'), li('iPadで読めなかった線を、AIで読む', '1か所1円まで', 'mark'), li('半分読んだころ：残りのページを見る', '300ページで約12円。予告編を作った本だけ。答え合わせに使う', 'rest')])}
@@ -659,7 +670,7 @@ async function start() {
   warm(); await S.loadItems(); const push = new URLSearchParams(location.search).get('b'); if (push) history.replaceState(null, '', location.pathname);   // 通知から開いた
   const l = push && S.book(push) ? push : cfg.get('last', null), go = l && (push || cfg.get('res', 1)) && S.book(l) && S.book(l).status !== 'done' && await S.get('files', l);
   if (go) { have = new Set((await S.all('files')).map(f => f.id)); openBook(l, true); } else { show('shelf'); await renderShelf(); }   // 続きを開くときは、本棚を作らずにまっすぐ開く
-  sync().then(readMarks).finally(() => setTimeout(nameAll, 3000));
+  sync().then(readMarks).finally(() => { setTimeout(nameAll, 3000); setTimeout(sendCovers, 2000); });
   if (cfg.get('isbnRun', 0)) { cfg.set('isbnRun', 0); setRs({ isbn: false }); setTimeout(() => toast('前回、書名を調べている途中でアプリが止まったようなので、自動で調べるのを切りました（設定で戻せます）', 1), 2500); }
 }
 for (const t of ['gesturestart', 'dblclick']) document.addEventListener(t, e => e.preventDefault());

@@ -253,13 +253,13 @@ export function menu(C) {
       if (k === 'share') { const u = await jpeg(C.pdf(), p, 1800, .9), f = new File([await (await fetch(u)).blob()], `${b.title} p${p + 1}.jpg`.replace(/[\\/:*?"<>|]/g, '_'), { type: 'image/jpeg' }); try { if (navigator.canShare?.({ files: [f] })) await navigator.share({ files: [f] }); else { const a = document.createElement('a'); a.href = u; a.download = f.name; a.click(); } } catch (e) { if (e.name !== 'AbortError') toast('共有できませんでした', 1); } }
     });
   }
-  async function setCover(id, url) { await S.put('blobs', url, 'c:' + id); C.cov.delete(id); }
+  const setCover = (id, url) => C.setCover(id, url);
 
   // ── 本の情報 ──
   const ymd = t => t ? new Date(t).toLocaleDateString('sv-SE') : '';
   const META = [['title', 'タイトル'], ['yomi', 'よみ'], ['author', '著者'], ['genre', 'ジャンル'], ['issued', '出版年（月日）'], ['publisher', '出版元'], ['isbn', 'ISBNコード'], ['memo', 'その他']];
   async function info(id) {
-    const b = S.book(id), f = await S.get('files', id), tx = (await S.texts(id)).size, p = C.pace(b), ms = S.marks(id), cv = await S.get('blobs', 'c:' + id), inR = book()?.id === id, d = t => t ? new Date(t).toLocaleString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+    const b = S.book(id), f = await S.get('files', id), tx = (await S.texts(id)).size, p = C.pace(b), ms = S.marks(id), cv = await C.coverOf(id), inR = book()?.id === id, d = t => t ? new Date(t).toLocaleString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
     const genres = [...new Set(S.books().map(x => x.genre).filter(Boolean))], st = b.status || 'unread';
     const el = dlg('本の情報', `<div class="inf"><div class="side">${cv ? `<img class="cov" src="${cv}" alt="">` : `<div class="cov none">${esc(b.title)}</div>`}<button data-k="cover">表紙を変える</button><dl><dt>大きさ</dt><dd>${(b.size / 1e6).toFixed(1)} MB</dd><dt>総ページ数</dt><dd>${b.pages}ページ</dd><dt>種類</dt><dd>PDF</dd>${tx ? `<dt>文字の読み取り</dt><dd>${tx >= b.pages ? '全ページ' : `${tx} / ${b.pages}ページ`}${inR ? '' : '<br><button class="link" data-k="dtx">消す</button>'}</dd>` : ''}<dt>追加した日</dt><dd>${d(b.added)}</dd><dt>最後に開いた日</dt><dd>${d(b.last)}</dd>${p.sec ? `<dt>読んだ時間</dt><dd>${C.mins(p.sec)}</dd>` : ''}</dl></div><div class="main">
     <div class="acts">${inR ? '' : f ? `<button class="primary" data-k="read">${st === 'reading' ? '続きを読む' : st === 'done' ? 'もう一度読む' : '読み始める'}</button>` : '<button class="primary" data-k="file">PDFを入れ直す</button>'}<button data-k="note">読書ノート</button>${ms.length ? `<button data-k="marks">線を引いた所</button>` : ''}${b.url ? '<button data-k="notion">Notionで開く</button>' : ''}</div>
@@ -286,7 +286,7 @@ export function menu(C) {
       if (k === 'file') { shut(); $('file').click(); } if (k === 'marks') C.marksDlg(id); if (k === 'note') C.noteDlg(id); if (k === 'notion') window.open(b.url, '_blank');
       if (k === 'dtx') { if (t.dataset.ok) { await S.dropTexts(id); toast('この本の読み取った文字を消しました'); return info(id); } t.dataset.ok = 1; t.textContent = 'もう一度押すと消えます'; }
       if (k === 'drop') { await S.dropFile(id); shut(); C.renderShelf(); toast('PDFを消しました。線と記録は残っています'); }
-      if (k === 'del') { if (!sure++) { t.textContent = 'もう一度押すと、線と記録も消えます'; return; } C.endAudio(id); await C.trailDrop(id); for (const m of S.marks(id)) await S.save('mark', m.id, { deleted: true }); await S.save('book', id, { deleted: true }); await S.dropFile(id); await S.dropTexts(id); await S.del('blobs', 'c:' + id); shut(); C.renderShelf(); }
+      if (k === 'del') { if (!sure++) { t.textContent = 'もう一度押すと、線と記録も消えます'; return; } C.endAudio(id); await C.trailDrop(id); for (const m of S.marks(id)) await S.save('mark', m.id, { deleted: true }); await S.save('book', id, { deleted: true }); if (S.items.has('cv-' + id)) await S.save('cover', 'cv-' + id, { deleted: true, img: '' }); await S.dropFile(id); await S.dropTexts(id); await S.del('blobs', 'c:' + id); shut(); C.renderShelf(); }
       if (k === 'cover') pop(t, '表紙を変える', row('c', 'pick', 'img', '写真や画像から選ぶ', false) + row('c', 'web', 'web', '書名から探す', false) + (f ? row('c', 'first', 'cover', '1ページ目に戻す', false) : ''), async (_, c) => { unpop(); if (c === 'pick') { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.onchange = async () => { try { await setCover(id, await shrink(i.files[0])); info(id); } catch { toast('この画像は読めませんでした', 1); } }; i.click(); } if (c === 'first') { await setCover(id, await C.firstPage(id, f.size)); info(id); } if (c === 'web') cand(true); });
       if (k === 'auto') cand(false);
       if (k === 'isbn') {
