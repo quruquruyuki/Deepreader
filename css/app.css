@@ -173,3 +173,30 @@ dialog[open] { display:flex; flex-direction:column; } dialog::backdrop { backgro
 .ask .you { display:block; margin:18px 0 8px auto; width:fit-content; max-width:85%; background:#eaf2f9; color:var(--fg); border-radius:12px; padding:6px 12px; font-size:14px; }
 .af { display:flex; gap:8px; margin-top:12px; } .af input { flex:1; min-width:0; } .af button { flex:none; }
 .ask .acts { margin-top:12px; } .ay { margin-top:10px; font-size:12px; }
+
+/* ── 予告編（読む前・夜の映画館の色）と答え合わせ（読んだ後・紙の色） ── */
+#trail { position:fixed; inset:0; z-index:40; display:flex; flex-direction:column; --tb:#12161c; --tf:#f4efe4; --ts:#a9b0ba; --tl:#303844; --ta:#f0b84a; --tai:#12161c; background:var(--tb); color:var(--tf); user-select:none; -webkit-user-select:none; }
+#trail.post { --tb:#f6f1e6; --tf:#2b2a27; --ts:#6d675c; --tl:#ddd5c4; --ta:#1f4e6b; --tai:#fff; }
+#trail header { display:flex; align-items:center; justify-content:space-between; padding:calc(var(--sat) + 10px) 20px 6px; font-size:15px; color:var(--ts); } #trail header b { font-weight:600; }
+#trail button { background:none; color:inherit; border-color:var(--tl); } #trail header button { border-color:transparent; }
+#trail :focus-visible { outline-color:var(--ta); }
+#trS { flex:1; min-height:0; display:flex; overflow-x:auto; overflow-y:hidden; scroll-snap-type:x mandatory; scrollbar-width:none; overscroll-behavior:contain; } #trS::-webkit-scrollbar { display:none; }
+.ts { flex:0 0 100%; scroll-snap-align:start; scroll-snap-stop:always; overflow-y:auto; display:flex; padding:16px clamp(22px,8vw,72px) 24px; } .ts > div { width:min(680px,100%); margin:auto; }
+#trail h2, #trail h3, #trail h4, .tl li, .tm { font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif CJK JP",serif; text-wrap:pretty; }
+#trail h2 { font-size:clamp(28px,5.4vw,44px); line-height:1.5; margin:0 0 18px; font-weight:600; text-wrap:balance; }
+#trail h3 { font-size:clamp(19px,3vw,24px); line-height:1.6; margin:0 0 28px; font-weight:600; color:var(--ta); } #trail h3.t2 { margin-top:36px; margin-bottom:12px; }
+#trail h4 { font-size:clamp(20px,3.2vw,26px); line-height:1.6; margin:0 0 6px; font-weight:600; }
+#trail p { margin:0 0 10px; } .t1 { display:flex; gap:clamp(20px,5vw,44px); align-items:center; } .t1 img { width:clamp(96px,24vw,190px); flex:none; box-shadow:0 14px 40px rgba(0,0,0,.55); } .t1 p { font-size:17px; line-height:1.9; } #trail .tbk { color:var(--ts); font-size:14px; margin-top:24px; line-height:1.7; }
+@media (max-width:560px) { .t1 { flex-direction:column; align-items:flex-start; } }
+.tl { margin:0; padding:0; list-style:none; counter-reset:t; } .tl li { font-size:clamp(20px,3.5vw,29px); line-height:1.65; padding:20px 0; border-top:1px solid var(--tl); } .tl li:last-child { border-bottom:1px solid var(--tl); } #trail .kp { word-break:keep-all; overflow-wrap:anywhere; } .tl.sm li { font-size:clamp(18px,2.8vw,23px); padding-top:14px; padding-bottom:14px; }
+ol.tl li { counter-increment:t; padding-left:44px; position:relative; } ol.tl li::before { content:counter(t); position:absolute; left:4px; color:var(--ta); }
+#trail .tn { color:var(--ts); font-size:15px; margin-top:20px; } #trail .lg { font-size:18px; line-height:1.95; }
+.ty { border-top:1px solid var(--tl); padding:22px 0; } .ty p { font-size:17px; line-height:1.9; color:var(--ts); } #trail.post .ty h4 { font-size:18px; }
+.tq { padding:16px 0; border-top:1px solid var(--tl); } .tq > p { font-size:18px; line-height:1.7; } .tq > div { display:grid; gap:8px; grid-template-columns:repeat(3,1fr); } #trail .tq button { white-space:normal; text-align:left; line-height:1.5; padding:10px 14px; min-height:48px; } #trail .tq button[aria-pressed=true] { background:var(--ta); border-color:var(--ta); color:var(--tai); } @media (max-width:620px) { .tq > div { grid-template-columns:1fr; } }
+.ta { display:flex; gap:10px; flex-wrap:wrap; margin-top:26px; } #trail .ta button { min-height:50px; padding:10px 22px; font-size:16px; } #trail .go { background:var(--ta); color:var(--tai); border-color:var(--ta); font-weight:600; }
+.tz { font-size:18px; } .tz b { font-size:52px; line-height:1.2; font-weight:600; color:var(--ta); font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif CJK JP",serif; }
+.tr { border-top:1px solid var(--tl); padding:16px 0; } .tr .ok { font-size:19px; line-height:1.6; font-weight:600; } .tr .no { color:var(--ts); font-size:15px; } #trail .tw { font-size:16px; line-height:1.85; color:var(--ts); }
+#trail .tpp { min-height:34px; padding:2px 10px; margin-left:8px; font-size:13px; color:var(--ta); vertical-align:middle; font-family:inherit; } .tm { font-size:17px; line-height:1.8; border-left:4px solid var(--mark); padding-left:14px; }
+#trail footer { display:flex; align-items:center; gap:14px; padding:10px 20px calc(env(safe-area-inset-bottom) + 14px); } #trail footer button { min-width:76px; min-height:46px; } #trail footer button:disabled { visibility:hidden; } #trC { color:var(--ts); font-size:14px; font-variant-numeric:tabular-nums; } .td { flex:1; display:flex; gap:6px; } .td i { flex:1; height:3px; border-radius:2px; background:var(--tl); } #trail .td i.in { background:var(--ta); }
+.tg { margin:auto; padding:24px; max-width:520px; font-size:18px; line-height:1.9; } .tk { height:3px; background:var(--tl); border-radius:2px; overflow:hidden; margin-top:20px; } .tk i { display:block; width:35%; height:100%; background:var(--ta); animation:tk 1.6s ease-in-out infinite alternate; } @keyframes tk { from { transform:translateX(0); } to { transform:translateX(186%); } } @media (prefers-reduced-motion:reduce) { .tk i { animation:none; } }
+.trb { border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin:18px 0; } .trb .acts { margin-top:10px; } .hero .trb { margin-bottom:0; }
