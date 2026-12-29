@@ -18,16 +18,19 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const toast = (m, bad) => window.Motion?.toast ? Motion.toast(m, { type: bad ? 'error' : 'ok' }) : console.log(m);
 const show = id => { for (const s of ['login', 'shelf', 'reader']) $(s).hidden = s !== id; $('boot').hidden = true; tint(); };
 // 画面の上の端の色を、今の画面に合わせる
-// 画面のいちばん上（時計のある所）の色。本棚は木の色、読む画面はシステムに合わせて昼は白・夜は黒
+// 画面のいちばん上（時計のある所）の色。本棚は木の色、読む画面は本のまわりの色
 const night = matchMedia('(prefers-color-scheme: dark)');
 // iOS 26からは、いちばん上に固定された部品の色が時計の所の色になる。しかも部品が増えたときしか見直さないので、色を変えるたびに作り直す。
 // 透明だとiPadが上にぼかしをかけて色が浮くので、本棚などでは本当に塗る。読む画面では本に重ならないように透明のまま
 function edge(c) { document.getElementById('edge')?.remove(); const d = document.createElement('div'); d.id = 'edge'; d.setAttribute('aria-hidden', 'true'); d.style.backgroundColor = c; if ($('reader').hidden || !$('trail').hidden) d.className = 'solid'; document.body.append(d); }
 let tintT; function tint() {
-  const c = !$('trail').hidden ? ($('trail').className === 'pre' ? '#12161c' : '#f6f1e6') : !$('shelf').hidden ? ($('shelf').classList.contains('wood') ? '#3d2110' : '#ffffff') : !$('reader').hidden && night.matches ? '#000000' : '#ffffff', put = () => { document.documentElement.style.background = document.body.style.background = c; const o = document.querySelector('meta[name=theme-color]'), m = o.cloneNode(); m.content = c; o.replaceWith(m); edge(c); };   // 入れ直さないと、iPhoneが前の画面の色を残すことがある
+  const c = !$('trail').hidden ? ($('trail').className === 'pre' ? '#12161c' : '#f6f1e6') : !$('shelf').hidden ? ($('shelf').classList.contains('wood') ? '#3d2110' : '#ffffff') : !$('reader').hidden ? deskC() : '#ffffff', put = () => { document.documentElement.style.background = document.body.style.background = c; const o = document.querySelector('meta[name=theme-color]'), m = o.cloneNode(); m.content = c; o.replaceWith(m); edge(c); };   // 入れ直さないと、iPhoneが前の画面の色を残すことがある
   put(); clearTimeout(tintT); tintT = setTimeout(put, 350);
 }
 night.addEventListener('change', tint);
+// 読む画面では、上の色を本のまわりの色（背景の設定。ダイナミックならページの端の色）にそろえる。メニューを出している間は、メニューの白
+function deskC() { const r = $('reader'); return readC = r.classList.contains('ui') ? 'rgb(255, 255, 255)' : getComputedStyle(r).backgroundColor; }
+let readC = ''; new MutationObserver(() => { const old = readC; if (!$('reader').hidden && $('trail').hidden && deskC() !== old) tint(); }).observe($('reader'), { attributes: true, attributeFilter: ['class', 'style', 'data-bg'] });
 const day = (t = Date.now()) => new Date(t).toLocaleDateString('sv-SE');
 const md = t => { const d = new Date(t); return `${d.getMonth() + 1}月${d.getDate()}日`; };
 const mins = s => s < 60 ? '1分未満' : s < 3600 ? `${Math.round(s / 60)}分` : `${Math.floor(s / 3600)}時間${Math.round(s % 3600 / 60)}分`;
