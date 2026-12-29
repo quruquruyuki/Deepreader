@@ -13,6 +13,7 @@ import * as I from './isbn.js';
 import { ahead } from './ahead.js';
 import { trailer } from './trailer.js';
 import { nudge } from './nudge.js';
+import { bookList } from './booklist.js';
 import { pick, touch, unite, glue } from './pick.js';
 const $ = id => document.getElementById(id), cfg = S.cfg;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -326,7 +327,7 @@ async function finishCard() {
   if ($('dlg').open) return; const nx = await M.near(1);
   if (cur.status === 'done' && nx && rs().navEnd) return M.goBook(1);
   const dn = cur.status === 'done';
-  dlg('最後のページです', `<p>${dn ? '読了ずみの本です。' : '読み終えたら、線を引いた所から読書ノートを作れます。'}</p><div class="acts">${dn ? '<button class="primary grow" data-k="shelf">本棚に戻る</button>' : '<button class="primary grow" data-k="y">読み終えた</button>'}<button class="grow" data-k="n">まだ読む</button></div>${nx ? `<div class="acts"><button class="grow" data-k="next">次の本へ：${esc(nx.title)}</button></div>` : ''}`).onclick = async e => { const k = e.target.dataset.k; if (k === 'n') shut(); if (k === 'y') finish(); if (k === 'shelf') leave(); if (k === 'next') { shut(); M.goBook(1); } };
+  dlg('最後のページです', `<p>${dn ? '読了ずみの本です。' : '「読み終えた」を押すと、そのままBook Listに登録できます。'}</p><div class="acts">${dn ? '<button class="primary grow" data-k="shelf">本棚に戻る</button>' : '<button class="primary grow" data-k="y">読み終えた</button>'}<button class="grow" data-k="n">まだ読む</button></div>${nx ? `<div class="acts"><button class="grow" data-k="next">次の本へ：${esc(nx.title)}</button></div>` : ''}`).onclick = async e => { const k = e.target.dataset.k; if (k === 'n') shut(); if (k === 'y') finish(); if (k === 'shelf') leave(); if (k === 'next') { shut(); M.goBook(1); } };
 }
 async function finish() { const id = cur.id; await S.save('book', id, { status: 'done', finished: Date.now() }); endAudio(id); await leave(); try { window.Motion?.confetti?.(); } catch {} Tr.ready(id) ? Tr.open(id, 'post') : noteDlg(id); }
 $('rBack').onclick = leave; $('rDone').onclick = finishCard; $('rGuide').onclick = () => Tr.isNew(cur.id) ? Tr.open(cur.id) : guideDlg(); $('rThumb').onclick = thumbs;
@@ -478,62 +479,13 @@ function markDlg(id) {
 }
 function marksDlg(id) {
   const b = S.book(id), ms = S.marks(id); readMarks();
-  dlg('線を引いた所', ms.length ? ms.map(m => `<div class="mi"><p>${m.text ? esc(m.text) : failed.has(m.id) ? '（文字を読めませんでした）' : rs().mark === false ? '（まだ文字にしていません）' : '（文字にしています）'}</p>${m.memo ? `<p class="memo">${esc(m.memo)}</p>` : ''}<div class="row"><span>${label(b, m.page)}ページ</span>${cur ? `<button class="link" data-p="${m.page}">ページを開く</button>` : ''}${m.text ? `<button class="link" data-c="${m.id}">コピー</button>` : ''}<button class="link" data-m="${m.id}">直す・メモ・消す</button></div></div>`).join('') + '<div class="acts"><button data-ca>全部コピー</button><button data-n>読書ノートを作る</button></div>' : '<p>まだ線がありません。Apple Pencilで文字をなぞると、そのまま線になります。指で引くときは、下の「指で線を引く」を押してください。</p>').onclick = e => { const t = e.target.dataset; if (t.p) { shut(); jump(+t.p); } if (t.m) markDlg(t.m); if ('n' in t) noteDlg(id); if (t.c || 'ca' in t) { const a = S.marks(id).filter(m => m.text && (!t.c || m.id === t.c)); clip(t.c ? a[0]?.text ?? '' : a.map(m => `${m.text}（${label(b, m.page)}ページ）${m.memo ? '\n　' + m.memo : ''}`).join('\n\n')).then(ok => toast(ok ? (t.c ? 'コピーしました' : `${a.length}件コピーしました`) : 'コピーできませんでした', !ok)); } };
+  dlg('線を引いた所', ms.length ? ms.map(m => `<div class="mi"><p>${m.text ? esc(m.text) : failed.has(m.id) ? '（文字を読めませんでした）' : rs().mark === false ? '（まだ文字にしていません）' : '（文字にしています）'}</p>${m.memo ? `<p class="memo">${esc(m.memo)}</p>` : ''}<div class="row"><span>${label(b, m.page)}ページ</span>${cur ? `<button class="link" data-p="${m.page}">ページを開く</button>` : ''}${m.text ? `<button class="link" data-c="${m.id}">コピー</button>` : ''}<button class="link" data-m="${m.id}">直す・メモ・消す</button></div></div>`).join('') + '<div class="acts"><button data-ca>全部コピー</button><button data-n>Book Listに登録</button></div>' : '<p>まだ線がありません。Apple Pencilで文字をなぞると、そのまま線になります。指で引くときは、下の「指で線を引く」を押してください。</p>').onclick = e => { const t = e.target.dataset; if (t.p) { shut(); jump(+t.p); } if (t.m) markDlg(t.m); if ('n' in t) noteDlg(id); if (t.c || 'ca' in t) { const a = S.marks(id).filter(m => m.text && (!t.c || m.id === t.c)); clip(t.c ? a[0]?.text ?? '' : a.map(m => `${m.text}（${label(b, m.page)}ページ）${m.memo ? '\n　' + m.memo : ''}`).join('\n\n')).then(ok => toast(ok ? (t.c ? 'コピーしました' : `${a.length}件コピーしました`) : 'コピーできませんでした', !ok)); } };
 }
 
 // ── 読書ノート → Book List ──
 const norm = s => String(s).normalize('NFKC').toLowerCase().replace(/[\s　・:：\-―—~〜!！?？「」『』()（）【】\[\]]/g, '');
-async function noteDlg(id) {
-  const b = S.book(id), ms = S.marks(id), n = b.note ?? {}, p = pace(b), wait = ms.filter(m => !m.text && !failed.has(m.id)).length;
-  const el = dlg('読書ノート', `<p class="sub">線 ${ms.length}本${p.sec ? '・読んだ時間 ' + mins(p.sec) : ''}${b.noteAt ? '・' + md(b.noteAt) + 'に保存済み' : ''}</p>${wait ? `<p class="sub">まだ文字になっていない線が${wait}本あります。</p>` : ''}
-  <div class="acts"><button data-k="ai" ${ms.some(m => m.text) ? '' : 'disabled'}>線から下書きを作る</button></div>${ms.length ? '' : '<p class="sub">線がないので下書きは作れません。自分で書いて保存できます。</p>'}
-  <label>この本から受け取ったこと<textarea id="n1">${esc(n.summary)}</textarea></label><label>要点（1行に1つ）<textarea id="n2" rows="5">${esc((n.points ?? []).map(x => x.text + (x.page ? `（p.${x.page}）` : '')).join('\n'))}</textarea></label>
-  ${b.question ? `<label>読む目的への答え：${esc(b.question)}<textarea id="n3">${esc(n.answer)}</textarea></label>` : ''}<label>試すこと（1行に1つ）<textarea id="n4">${esc((n.actions ?? []).join('\n'))}</textarea></label>
-  <label>評価</label><div class="seg" id="nS">${[1, 2, 3, 4, 5].map(i => `<button data-star="${i}" class="${n.star === i ? 'on' : ''}">${'☆'.repeat(i)}</button>`).join('')}</div><label>読み終えた日<input type="date" id="nD" value="${b.finished ? day(b.finished) : ''}"></label>
-  <h3>保存先（NotionのBook List）</h3><div class="pick" id="nB"><p class="sub">${b.notion ? 'この本のページに保存します。' : 'Book Listを調べています…'}</p></div><p class="err" id="nE"></p><div class="acts"><button class="primary grow" data-k="save" ${b.notion ? '' : 'disabled'}>Book Listに保存</button></div>`, () => keep());
-  let star = n.star, to = b.notion ? { id: b.notion, url: b.url } : null, dead = false, busy = false; const lines = v => v.split('\n').map(s => s.replace(/^\s*[-・]\s*/, '').trim()).filter(Boolean);
-  const read = () => ({ summary: $('n1').value.trim(), points: lines($('n2').value).map(t => { const m = t.match(/^(.*?)（p\.(\d+)）$/); return m ? { text: m[1], page: +m[2] } : { text: t }; }), answer: $('n3')?.value.trim() || '', actions: lines($('n4').value), star });
-  const keep = () => { dead = true; const v = JSON.stringify(read()); if (v !== JSON.stringify(S.book(id)?.note ?? {}) && (read().summary || read().points.length || read().actions.length || star)) S.save('book', id, { note: read() }); };
-  el.onclick = async e => {
-    const t = e.target.closest('button'); if (!t || busy) return;
-    if (t.dataset.star) { star = star === +t.dataset.star ? undefined : +t.dataset.star; $('nS').querySelectorAll('button').forEach(x => x.classList.toggle('on', +x.dataset.star === star)); }
-    if (t.dataset.b) { to = t.dataset.b === 'new' ? { fresh: true } : { id: t.dataset.b, url: t.dataset.u }; $('nB').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === t)); el.querySelector('[data-k=save]').disabled = false; }
-    if (t.dataset.k === 'ai') {
-      if ((read().summary || read().points.length) && !t.dataset.sure) { t.dataset.sure = 1; t.textContent = 'もう一度押すと、今の文を書きかえます'; return; }
-      busy = true; t.disabled = true; t.textContent = '下書きを作っています…'; $('nE').textContent = '';
-      try { const r = (await api({ action: 'note', title: b.title, author: b.author, question: b.question, marks: S.marks(id).filter(m => m.text).map(m => ({ page: label(b, m.page), text: m.text, memo: m.memo })) })).note; if (dead) S.save('book', id, { note: { ...r, star } }); else { $('n1').value = r.summary ?? ''; $('n2').value = (r.points ?? []).map(x => x.text + (x.page ? `（p.${x.page}）` : '')).join('\n'); if ($('n3')) $('n3').value = r.answer ?? ''; $('n4').value = (r.actions ?? []).join('\n'); } }
-      catch (x) { if (!dead) $('nE').textContent = x.message; } busy = false; if (!dead) { t.disabled = false; t.textContent = '線から下書きを作る'; delete t.dataset.sure; }
-    }
-    if (t.dataset.k === 'save') {
-      busy = true; t.disabled = true; t.textContent = '保存しています…'; $('nE').textContent = ''; const v = read(), date = $('nD').value;
-      try { const r = await saveNotion(id, to, v, star, date); busy = false; onClose = null; shut(); renderShelf(); toast(r); } catch (x) { console.error(x); busy = false; if (!dead) { $('nE').textContent = x.message; t.disabled = false; t.textContent = 'Book Listに保存'; if (S.book(id).notion) to = { id: S.book(id).notion, url: S.book(id).url }; } }
-    }
-  };
-  if (!b.notion) try {
-    const key = norm(b.title), q = b.title.split(/[\s　:：―—(（【]/)[0].slice(0, 12), r = await api({ action: 'books', q }, 'book-clip'); if (dead) return;
-    const hit = r.books.filter(x => { const k = norm(x.title); return k && (k.includes(key) || key.includes(k)); }), oth = r.books.filter(x => !hit.includes(x)).slice(0, 4);
-    $('nB').innerHTML = `<button data-b="new">新しいページを作る</button>` + [...hit, ...oth].map(x => `<button data-b="${esc(x.id)}" data-u="${esc(x.url)}">「${esc(x.title)}」に追記する${x.app ? `<br><small class="sub">${esc(x.app)}${x.finish ? '・' + esc(x.finish) + ' 読了' : ''}</small>` : ''}</button>`).join('');
-    (hit.length === 1 ? $('nB').children[1] : hit.length ? null : $('nB').children[0])?.click();
-  } catch (x) { if (!dead) $('nB').innerHTML = `<p class="err">${esc(x.message)}</p>`; }
-}
-// 途中で失敗しても、もう一度押せば続きから保存できるように、1段ごとに記録する
-async function saveNotion(id, to, note, star, date) {
-  let b = S.book(id); await S.save('book', id, { note }); const score = star ? '☆'.repeat(star) : '';
-  if (!to.id) {
-    let hit = {}; try { const r = await api({ action: 'searchBooks', q: b.title }, 'book-clip'); hit = r.items.find(x => { const a = norm(x.title), k = norm(b.title); return a && (a.includes(k) || k.includes(a)); }) ?? {}; } catch {}
-    const { book } = await api({ action: 'newBook', title: b.title, author: b.author || hit.author || '', year: +(b.issued || '').slice(0, 4) || hit.year, app: '自炊', finishDay: date, description: hit.description || '' }, 'book-clip');
-    to = { id: book.id, url: book.url }; await S.save('book', id, { notion: to.id, url: to.url });
-    try { const c = await coverOf(id); if (c) { const f = new FormData(); f.append('action', 'uploadCover'); f.append('pageId', to.id); f.append('file', await (await fetch(c)).blob(), 'cover.jpg'); await api(f, 'book-clip'); } } catch (e) { console.warn('cover', e); }
-    if (score) await api({ action: 'updateBook', pageId: to.id, info: { score } }, 'book-clip');
-  } else {
-    await S.save('book', id, { notion: to.id, url: to.url }); const { info } = await api({ action: 'bookInfo', pageId: to.id }, 'book-clip'), up = { ...(score ? { score } : {}), ...(date && !info.finish ? { finish: date } : {}) };
-    if (Object.keys(up).length) await api({ action: 'updateBook', pageId: to.id, info: up }, 'book-clip');
-  }
-  b = S.book(id); const ms = S.marks(id).filter(m => m.text && !m.sent);
-  for (let i = 0; i < ms.length; i += 40) { const g = ms.slice(i, i + 40); await api({ action: 'save', pageId: to.id, clips: g.map(m => ({ quote: m.text, points: m.memo || '', note: `p.${label(b, m.page)}` })) }, 'book-clip'); for (const m of g) await S.save('mark', m.id, { sent: true }); }
-  if (note.summary || note.points.length || note.answer || note.actions.length) { const p = pace(b), r = await api({ action: 'saveNote', pageId: to.id, note, question: b.question, oldBlocks: b.noteBlocks ?? [], stats: [`線 ${S.marks(id).length}本`, p.sec ? `読んだ時間 ${mins(p.sec)}` : ''].filter(Boolean).join('・') }); await S.save('book', id, { noteBlocks: r.blocks }); }
-  await S.save('book', id, { noteAt: Date.now() }); return 'Book Listに保存しました';
-}
+const Bl = bookList({ $, esc, api, dlg, shut, toast, cfg, norm, day, md, mins, pace, label, coverOf, renderShelf: () => { if (!$('shelf').hidden) return renderShelf(); } });
+const noteDlg = id => Bl.open(id);
 
 const M = menu({ autoDlg: b => autoDlg(b), trail: id => Tr.card(id), trailOn: id => !!Tr.of(id), trailDrop: id => Tr.drop(id), endAudio: id => endAudio(id), idle: () => Date.now() - lastAct, from: b => { const s = span(b); return s && !s.only ? s.a : null; }, when: b => { const s = span(b); return s && Log.say(b, s); }, toast, dlg, shut, rd, api, stream, cur: () => cur, setCur: b => { cur = b; }, pdf: () => pdf, head, ui, leave, openBook, swap, jump, guideDlg, marksDlg, noteDlg, toPdf, pace, md, mins, renderShelf, cov, coverOf, setCover, firstPage: async (id, size) => { const p = await openPdf(id, size); try { return await jpeg(p, 0, 420, .8); } finally { p.destroy(); } } });
 function shelfNote(s) { if (importing) return; const e = $('imp'); if (s) { e.hidden = false; e.dataset.i = 1; e.textContent = s; } else if (e.dataset.i) { delete e.dataset.i; e.hidden = true; e.innerHTML = ''; } }
@@ -649,7 +601,7 @@ function flow() {
     <h4>本棚を開いている間</h4>${ol([li('奥付から書名と著者を入れる', '無料。iPadの中で、最大17ページ。分かったら本棚の上に知らせが出る', 'isbn')])}
     <h4>本を開いたとき</h4>${ol([li('すぐ本文を出す', '下のことは全部裏でやるので、待たずに読めます'), li('読む目的を数秒出す', '無料。予告編で目的を選ぶか、自分で書いた本だけ', 'greet'), li('5秒ほどあと：本の文字を読み取り始める', '無料。検索やコピーに使う。文字入りのPDFではしない。本を閉じると止まり、次は続きから', 'auto'), li('12秒ほどあと：目次を読み取る', '約1円。初めて開いたときに1回だけ。章へ飛ぶ・章ごとの音声に使う', 'guide')])}
     <h4>読んでいる間</h4>${ol([li('線を引いた文を文字にする', '無料。まずiPadの中で読む'), li('iPadで読めなかった線を、AIで読む', '1か所1円まで', 'mark'), li('半分読んだころ：残りのページを見る', '300ページで約12円。予告編を作った本だけ。答え合わせに使う', 'rest')])}
-    <h4>ボタンを押したときだけ</h4>${ol([li('予告編を作る', '約8円。本の情報から'), li('答え合わせ', '数円。読み終わったあと、本の情報から'), li('段落を長押ししてAIに聞く', '1回1〜2円'), li('読書ノートの下書き', '線が多いほど上がる'), li('AIで本の文字を速く読み取る', '1ページ約0.13円。検索の画面から'), li('音声を作る', '無料枠の中で。用意を始めた本は、続きも自動で作る')])}
+    <h4>ボタンを押したときだけ</h4>${ol([li('予告編を作る', '約8円。本の情報から'), li('答え合わせ', '数円。読み終わったあと、本の情報から'), li('段落を長押ししてAIに聞く', '1回1〜2円'), li('Book Listに書く感想のきっかけ・下書き・Keyword', '1回1〜2円。登録だけなら無料'), li('AIで本の文字を速く読み取る', '1ページ約0.13円。検索の画面から'), li('音声を作る', '無料枠の中で。用意を始めた本は、続きも自動で作る')])}
     <h4>止まるとき</h4>${ol([li('ほかのアプリに切り替えたとき', '全部止まります。戻ると続きから。音声の続きだけは、クラウドで進みます'), li('ページをめくっているとき', '重い作業は、指を離して0.9秒は始めません')])}
     <p class="sub">金額は目安です。今月使った分は、この設定の「今月のAIの料金」に出ます。</p></details>`;
 }

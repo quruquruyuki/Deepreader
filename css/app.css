@@ -214,3 +214,6 @@ ol.tl li { counter-increment:t; padding-left:44px; position:relative; } ol.tl li
 #greet { position:absolute; z-index:12; left:50%; transform:translateX(-50%); top:calc(var(--sat) + 14px); width:max-content; max-width:min(560px,calc(100vw - 32px)); background:rgba(18,22,28,.92); color:#f4efe4; border-radius:12px; padding:10px 18px 12px; font-size:17px; line-height:1.6; pointer-events:none; transition:opacity .4s; } #greet.off { opacity:0; } #greet small { display:block; color:#f0b84a; font-size:13px; } #greet .kp { word-break:keep-all; overflow-wrap:anywhere; } #reader.ui #greet { top:calc(var(--sat) + 170px); }
 
 .ng { padding-left:1.4em; line-height:1.9; } .ng li { margin:4px 0; }
+/* Book Listに登録 */
+.cat summary { padding:8px 0; } .cat summary small { display:block; font-size:12px; color:var(--sub); } .chs { display:flex; flex-wrap:wrap; gap:8px; padding:4px 0 14px; } .chs button { min-height:38px; padding:4px 13px; border-radius:19px; font-size:14px; }
+.tq2 { margin-bottom:14px; } .tq2 .row { display:flex; gap:20px; font-size:13px; } .hn { margin:4px 0 8px; padding-left:1.3em; font-size:14px; line-height:1.7; } .stF .grow { flex:1; } .dbody #nF h3:first-child { margin-top:24px; }

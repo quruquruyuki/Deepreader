@@ -45,3 +45,4 @@
 - 1日1回は `dp_config` の `nudge_day` で見る。宛先は `dp_push_subs`。通知の鍵はほかの自作アプリと共通
 - 表紙：端末の中（`c:本`）が元の大きさ、記録の `cover`（`cv-本`、横280pxのJPEG）がクラウドの小さい控え。`coverOf` / `setCover` / `sendCovers`
 - 記録に新しい種類（kind）を足すときは、先にDBの `dp_items_kind_check` に足す。足りないと、その端末の同期が全部止まる
+- Book Listに登録：`js/booklist.js`。項目の選択肢とThoughtsの質問はNotionから読む（1日1回）。読み書きはBooklipの関数 `book-clip`。書きかけは本の `note`（v:2）に残り、登録すると消える
