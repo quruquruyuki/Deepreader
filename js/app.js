@@ -120,15 +120,20 @@ function label(b, i) {
 let fol = null, sel = null, into = null, shown = [];
 const cov = new Map(), noCov = new Set(); let have = new Set();
 // 表紙は、端末の中（c:）が元の大きさ、クラウド（記録の cover）が小さい控え。端末にないときは控えを出す。自分で選んだ表紙（pick）は、選んだ端末と同じものをほかの端末でも出す
-const cvOf = id => { const r = S.items.get('cv-' + id); return r && !r.data.deleted && r.data.img ? r.data : null; }, cvMine = () => cfg.get('cvAt', {});
+const cvOf = id => { const r = S.items.get('cv-' + id); return r && !r.data.deleted && r.data.img && r.data.v === 2 ? r.data : null; }, cvMine = () => cfg.get('cvAt', {});
 async function coverOf(id) { const r = cvOf(id); if (r?.pick && cvMine()[id] !== r.at) cov.set(id, r.img); else if (!cov.get(id)) cov.set(id, await S.get('blobs', 'c:' + id) ?? r?.img); return cov.get(id); }
-async function smallCover(url) { await hush(); const im = new Image(); im.src = url; await im.decode(); const k = Math.min(1, 280 / im.naturalWidth), c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); await hush(); return c.toDataURL('image/jpeg', .6); }
-async function setCover(id, url) { const at = Date.now(), img = await smallCover(url); await S.put('blobs', url, 'c:' + id); cfg.set('cvAt', { ...cvMine(), [id]: at }); cov.delete(id); await S.save('cover', 'cv-' + id, { book: id, img, at, pick: true, deleted: false }); }
+// iPhoneとiPadは、描いたつもりで何も描けていないことがある（透明のまま保存すると真っ黒になる）。描けたのを確かめてから渡す。v:2 が確かめずみの印
+async function smallCover(url) {
+  const im = new Image(); im.src = url; await im.decode(); const k = Math.min(1, 280 / im.naturalWidth), c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k); const x = c.getContext('2d', { willReadFrequently: true });
+  for (let n = 0; n < 8; n++) { await hush(); x.drawImage(im, 0, 0, c.width, c.height); const d = x.getImageData(0, 0, c.width, c.height).data; let ok = true; for (let i = 3; i < d.length && ok; i += 4 * 97) ok = d[i] > 0; if (ok) return c.toDataURL('image/jpeg', .6); await new Promise(o => setTimeout(o, 150 * (n + 1))); }
+  throw new Error('表紙を小さくできませんでした');
+}
+async function setCover(id, url) { const at = Date.now(), img = await smallCover(url); await S.put('blobs', url, 'c:' + id); cfg.set('cvAt', { ...cvMine(), [id]: at }); cov.delete(id); await S.save('cover', 'cv-' + id, { book: id, img, at, v: 2, pick: true, deleted: false }); }
 // まだ控えのない表紙を、1枚ずつクラウドへ
 let sending = false; const cvNg = new Set();
 async function sendCovers() {
   if (sending || !cfg.get('in', 0) || !navigator.onLine) return; sending = true;
-  try { for (const b of S.books()) { if (cur || document.hidden) break; if (cvOf(b.id) || cvNg.has(b.id)) continue; const u = await S.get('blobs', 'c:' + b.id); if (!u) continue; try { const img = await smallCover(u); if (S.book(b.id) && !cvOf(b.id)) await S.save('cover', 'cv-' + b.id, { book: b.id, img, at: Date.now(), deleted: false }); } catch (e) { console.warn('cover', e); cvNg.add(b.id); } } } finally { sending = false; }
+  try { for (const b of S.books()) { if (cur || document.hidden) break; if (cvOf(b.id) || cvNg.has(b.id)) continue; const u = await S.get('blobs', 'c:' + b.id); if (!u) continue; try { const img = await smallCover(u); if (S.book(b.id) && !cvOf(b.id)) await S.save('cover', 'cv-' + b.id, { book: b.id, img, at: S.items.get('cv-' + b.id)?.data.at ?? Date.now(), v: 2, deleted: false }); } catch (e) { console.warn('cover', e); cvNg.add(b.id); } } } finally { sending = false; }
 }
 let flt = '', fq = ''; const inF = (b, k) => !k || (k[0] === 's' && k[1] === ':') ? !k || (b.status || 'unread') === k.slice(2) : (k === 'fav' ? b.fav : k === 'bm' ? b.bm?.length : k[0] === 'g' ? b.genre === k.slice(2) : (b.tags ?? []).includes(k.slice(2)));
 const Log = log({ esc, mins, cfg, box: $('week'), cover: b => cov.get(b.id) ? `<img src="${cov.get(b.id)}" alt="">` : `<span class="nc">${esc(b.title.slice(0, 8))}</span>` });
