@@ -641,6 +641,13 @@ async function start() {
   if (cfg.get('isbnRun', 0)) { cfg.set('isbnRun', 0); setRs({ isbn: false }); setTimeout(() => toast('前回、書名を調べている途中でアプリが止まったようなので、自動で調べるのを切りました（設定で戻せます）', 1), 2500); }
 }
 for (const t of ['gesturestart', 'dblclick']) document.addEventListener(t, e => e.preventDefault());
+// 手前に窓や一覧が出ている間は、後ろの画面を動かさない。窓の中で送れる所（その向きに続きがある所）だけ通す
+{ let x0 = 0, y0 = 0, on = null, ok = true;
+  const layer = () => $('dlg').open ? $('dlg') : !$('trail').hidden ? $('trail') : document.querySelector('.popw');
+  const can = (t, L, side) => { for (let e = t; e && L.contains(e); e = e.parentElement) { if (e.matches('input[type=range],textarea')) return true; const c = getComputedStyle(e), v = side ? c.overflowX : c.overflowY; if (/auto|scroll/.test(v) && (side ? e.scrollWidth - e.clientWidth : e.scrollHeight - e.clientHeight) > 1) return true; } return false; };
+  document.addEventListener('touchstart', e => { on = null; ok = true; if (e.touches.length === 1) { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; } }, { passive: true, capture: true });
+  document.addEventListener('touchmove', e => { const L = layer(); if (!L || e.touches.length > 1) return; if (on === null) { const dx = Math.abs(e.touches[0].clientX - x0), dy = Math.abs(e.touches[0].clientY - y0); if (dx + dy < 1) return; on = dx > dy; ok = can(e.target, L, on); } if (!ok && e.cancelable) e.preventDefault(); }, { passive: false, capture: true });
+  document.addEventListener('wheel', e => { const L = layer(); if (L && !can(e.target, L, Math.abs(e.deltaX) > Math.abs(e.deltaY))) e.preventDefault(); }, { passive: false, capture: true }); }
 // 新しい版が届いたら、じゃまにならない時に入れ替える（開きっぱなしだと、いつまでも古い版のままになるため）
 if ('serviceWorker' in navigator) {
   const sw = navigator.serviceWorker, had = !!sw.controller; let reg, off = 0; sw.register('sw.js').then(r => { reg = r; }).catch(() => {});
