@@ -133,7 +133,7 @@ async function renderShelf() {
   const im = b => cov.get(b.id) ? `<img class="cov" src="${cov.get(b.id)}" alt="">` : `<div class="cov none">${esc(b.title)}</div>`;
   const rd = bs.filter(b => b.status === 'reading').sort((a, b) => (b.last || 0) - (a.last || 0)), un = bs.filter(b => !b.status || b.status === 'unread').sort((a, b) => b.added - a.added), dn = bs.filter(b => b.status === 'done').sort((a, b) => b.finished - a.finished);
   const h = rd[0];
-  if (!bs.length) paint('hero', `<div class="empty"><h3>最初の1冊を入れましょう</h3><p class="sub">自炊したPDFを選ぶと、AIが目次を読んで「この本で答えを探す問い」を出します。</p><ol><li>「本を追加」を押す</li><li>「ファイル」アプリの画面で、NASかiPadのフォルダを開く</li><li>PDFを選ぶ（何冊でも一度に選べます）</li></ol><div class="acts"><button class="primary" data-add>本を追加</button><button class="link" data-nas>NASのつなぎ方</button></div></div>`);
+  if (!bs.length) paint('hero', `<div class="empty"><h3>最初の1冊を入れましょう</h3><p class="sub">自炊したPDFを選ぶと、AIが目次を読み取って、章へすぐ飛べるようにします。読む前に見る「予告編」も作れます。</p><ol><li>「本を追加」を押す</li><li>「ファイル」アプリの画面で、NASかiPadのフォルダを開く</li><li>PDFを選ぶ（何冊でも一度に選べます）</li></ol><div class="acts"><button class="primary" data-add>本を追加</button><button class="link" data-nas>NASのつなぎ方</button></div></div>`);
   else if (h) {
     const p = pace(h), pc = (h.page + 1) / h.pages * 100;
     paint('hero', `<div class="hero"><button class="bk" data-open="${h.id}" aria-label="続きを読む">${im(h)}</button><div><h3>${esc(h.title)}</h3><p class="sub">${esc(h.author || '')}</p>${h.question ? `<p class="q">${esc(h.question)}</p>` : ''}<div class="depth"><i style="width:${pc}%"></i>${(h.guide?.toc ?? []).map(t => toPdf(h, t.page)).filter(x => x).map(x => `<b style="left:${x / h.pages * 100}%"></b>`).join('')}</div><p class="sub">${Math.round(pc)}%・残り${p.left}ページ・このペースなら${md(p.eta)}に読了</p><div class="acts"><button class="primary" data-open="${h.id}">続きを読む</button><button data-info="${h.id}">詳細</button></div>${Tr.of(h.id) ? Tr.card(h.id) : ''}</div></div>`);
@@ -263,7 +263,7 @@ async function openBook(id, auto = false) {
     blockSec = 0; back = null; showBack(); startSes(); rdy = true; $('load').hidden = true; resumed = auto; if (auto) { ui(true); toast('前回の続きを開きました'); } else if (!Tr.isNew(id) && !Tr.goal(id)) M.holdTip(); heardOn(true); try { wake = await navigator.wakeLock?.request('screen'); } catch {}
     cover?.off(); if (cur?.id !== id) return; settle(id, pdf);
     // 本文をすぐ出すのが一番。予告編や案内は、こちらからは開かない
-    if (Tr.isNew(id)) toast('予告編ができています。下の「案内」のボタンから見られます'); else if (rs().greet !== false && Tr.goal(id)) Tr.greet(id);
+    if (Tr.isNew(id)) toast('予告編ができています。下の「予告編と目次」のボタンから見られます'); else if (rs().greet !== false && Tr.goal(id)) Tr.greet(id);
     if (fresh && rs().guide && navigator.onLine && !guiding.has(id)) setTimeout(() => cur?.id === id && !cur.guide && !guiding.has(id) && quietGuide(id), 12000);
     readMarks(); M.auto(); Ear.show(); nameOpen(id);
   } catch (e) { console.error(e); await leave(); toast('開けませんでした：' + e.message, 1); }
@@ -285,7 +285,7 @@ async function prep() {   // 本棚を出している間に、まだ開いてい
   if (prepping) return; prepping = true;
   try { for (const f of await S.all('files')) { const b = S.book(f.id), go = () => !cur && !importing && !document.hidden; if (!go()) break; if (!b || b.crop !== undefined && (b.dir !== undefined || b.rtlSet)) continue; const P = await openPdf(f.id, f.size).catch(() => null); if (!P) continue; try { await shape(f.id, P, go); } finally { P.destroy(); } } } catch (e) { console.warn('prep', e); } finally { prepping = false; }
 }
-async function quietGuide(id) { guiding.add(id); try { await makeGuide(id); if (cur?.id === id && !$('dlg').open) toast('目次と問いができました。「案内」から見られます'); } catch (e) { console.warn('guide', e); } finally { guiding.delete(id); } }
+async function quietGuide(id) { guiding.add(id); try { await makeGuide(id); if (cur?.id === id && !$('dlg').open) toast('目次ができました。「予告編と目次」から章へ飛べます'); } catch (e) { console.warn('guide', e); } finally { guiding.delete(id); } }
 async function swap(id) { Ear.close(); saveSes(); ses = null; rdy = false; rd.close(); pdf = null; await openBook(id); }
 async function leave() { barOff(); Ear.close(); saveSes(); ses = null; rdy = false; M.reset(); rd.close(); pdf = null; cur = null; cfg.set('last', null); wake?.release?.().catch(() => {}); shut(); show('shelf'); await renderShelf(); sync(); setTimeout(nameAll, 1500); setTimeout(swap2, 2500); }
 function startSes() { ses = { id: S.newId(), book: cur.id, start: Date.now(), sec: 0, from: rd.cur, to: rd.last, seen: new Set() }; lastAct = Date.now(); }
@@ -309,7 +309,7 @@ async function finishCard() {
   dlg('最後のページです', `<p>${dn ? '読了ずみの本です。' : '読み終えたら、線を引いた所から読書ノートを作れます。'}</p><div class="acts">${dn ? '<button class="primary grow" data-k="shelf">本棚に戻る</button>' : '<button class="primary grow" data-k="y">読み終えた</button>'}<button class="grow" data-k="n">まだ読む</button></div>${nx ? `<div class="acts"><button class="grow" data-k="next">次の本へ：${esc(nx.title)}</button></div>` : ''}`).onclick = async e => { const k = e.target.dataset.k; if (k === 'n') shut(); if (k === 'y') finish(); if (k === 'shelf') leave(); if (k === 'next') { shut(); M.goBook(1); } };
 }
 async function finish() { const id = cur.id; await S.save('book', id, { status: 'done', finished: Date.now() }); endAudio(id); await leave(); try { window.Motion?.confetti?.(); } catch {} Tr.ready(id) ? Tr.open(id, 'post') : noteDlg(id); }
-$('rBack').onclick = leave; $('rDone').onclick = finishCard; $('rGuide').onclick = () => Tr.ready(cur.id) ? Tr.open(cur.id) : guideDlg(); $('rThumb').onclick = thumbs;
+$('rBack').onclick = leave; $('rDone').onclick = finishCard; $('rGuide').onclick = () => Tr.isNew(cur.id) ? Tr.open(cur.id) : guideDlg(); $('rThumb').onclick = thumbs;
 $('rRange').oninput = e => { $('rPos').textContent = `${+e.target.value + 1} / ${cur.pages}ページ`; }; $('rRange').onchange = e => jump(+e.target.value);
 let back = null;
 function jump(i) { if (back == null && Math.abs(i - rd.cur) > 1) back = rd.cur; rd.show(i); showBack(); }
@@ -348,7 +348,7 @@ async function nameOpen(id) {
   try { const r = await I.run(id, P, api, { go: ok }); if (r.ok) { named(id, r.changed, r.book); if (r.changed && ok()) { cur = S.book(id); head(); } } } catch (e) { console.warn('isbn', e); }
 }
 
-// ── 読む前の一枚（問いと、先に読む章） ──
+// ── 予告編と目次 ──
 const guiding = new Set();
 // 目次のページを読む（安いAI）。目次が続いていれば、続きのページも読む
 async function readToc(id) {
@@ -363,12 +363,12 @@ async function readToc(id) {
   return r;
 }
 async function makeGuide(id) {
-  const { gist, more, ...r } = await readToc(id), { guide: g } = await api({ action: 'ask', fileName: S.book(id).file, title: r.title, author: r.author, toc: r.toc.map(t => t.title), gist }), guide = { ...r, ...g }, b = S.book(id);
-  guide.first = (guide.first ?? []).filter(f => guide.toc[f.index]); guide.questions ??= [];
+  // 自動で作るのは目次だけ。読む目的は、本の中身を見て作る予告編の「この本で分かること」から選ぶ
+  const { gist, more, ...r } = await readToc(id), guide = { ...r, questions: [], first: [] }, b = S.book(id);
   await S.save('book', id, { guide, ...(guide.title && !b.titleSet ? { title: guide.title, titleSet: true } : {}), ...(guide.author && !(b.isbn && b.author) ? { author: guide.author } : {}), ...(b.rtlSet || b.dir != null ? {} : { rtl: !!guide.vertical }) });
   if (cur?.id === id) { cur = S.book(id); head(); rd.repaint(); M.tools(); if (rd.rtl !== (cur.rtl !== false)) rd.set(readerOpt(cur)); }
 }
-// 目次だけを読み直す。問いはそのまま
+// 目次を読み直す
 async function redoToc(id) {
   const { toc, tocPages, printed } = await readToc(id), g = S.book(id).guide; if (!toc.length) throw new Error('目次のページが見つかりませんでした');
   const t0 = g.toc ?? [], k = t => String(t?.title).normalize('NFKC').replace(/\s/g, ''), first = (g.first ?? []).map(f => ({ ...f, index: toc.findIndex(t => k(t) === k(t0[f.index])) })).filter(f => f.index >= 0);
@@ -377,13 +377,13 @@ async function redoToc(id) {
 function guideDlg(auto) {
   const id = cur.id, g = cur.guide, p = pace(cur);
   if (!g) {
-    dlg('読む前の一枚', `<p>${guiding.has(id) ? 'AIが目次を読んでいます。1分ほどかかることがあります。待たずに読み始めても大丈夫です。' : 'AIが表紙と目次を読んで、この本で答えを探す問いと、先に読む章を出します。'}</p><div class="acts">${guiding.has(id) ? '' : '<button data-k="make">目次を読んでもらう</button>'}<button class="primary" data-k="read">このまま読み始める</button></div>${Tr.card(id)}`).onclick = e => { const k = e.target.dataset.k; if (k === 'read') shut(); if (k === 'make') run(); };
-    const run = async () => { guiding.add(id); guideDlg(); try { await makeGuide(id); guiding.delete(id); if (cur?.id === id && $('dlg').open && $('dTitle').textContent === '読む前の一枚') guideDlg(); else if (cur?.id === id) toast('問いができました。「案内」から見られます'); } catch (e) { guiding.delete(id); if (cur?.id === id && $('dlg').open && $('dTitle').textContent === '読む前の一枚') { guideDlg(); $('dBody').insertAdjacentHTML('afterbegin', `<p class="err">${esc(e.message)}</p>`); } else toast(e.message, 1); } };
+    dlg('予告編と目次', `<p>${guiding.has(id) ? 'AIが目次を読んでいます。1分ほどかかることがあります。待たずに読み始めても大丈夫です。' : 'AIが目次のページを読み取って、章へ飛べるようにします（約1円）。'}</p><div class="acts">${guiding.has(id) ? '' : '<button data-k="make">目次を読んでもらう</button>'}<button class="primary" data-k="read">このまま読み始める</button></div>${Tr.card(id)}`).onclick = e => { const k = e.target.dataset.k; if (k === 'read') shut(); if (k === 'make') run(); };
+    const run = async () => { guiding.add(id); guideDlg(); try { await makeGuide(id); guiding.delete(id); if (cur?.id === id && $('dlg').open && $('dTitle').textContent === '予告編と目次') guideDlg(); else if (cur?.id === id) toast('目次ができました。「予告編と目次」から章へ飛べます'); } catch (e) { guiding.delete(id); if (cur?.id === id && $('dlg').open && $('dTitle').textContent === '予告編と目次') { guideDlg(); $('dBody').insertAdjacentHTML('afterbegin', `<p class="err">${esc(e.message)}</p>`); } else toast(e.message, 1); } };
     if (auto && navigator.onLine && !guiding.has(id)) run(); return;
   }
-  const first = new Map(g.first.map(f => [f.index, f.why])); const tg = Tr.ready(id) ? Tr.of(id).pre.gains.map(x => x.t) : null, qs = tg ?? g.questions;
-  dlg('読む前の一枚', `${g.about ? `<p>${esc(g.about)}</p>` : ''}<h3>${tg ? 'この本で分かること。読む目的を、1つ選ぶ' : 'この本で答えを探す問いを、1つ選ぶ'}</h3><div class="pick">${qs.map((q, i) => `<button data-q="${i}" class="${q === cur.question ? 'on' : ''}">${esc(q)}</button>`).join('')}</div><label>自分の問い<input id="gQ" value="${qs.includes(cur.question) ? '' : esc(cur.question)}" placeholder="自分の言葉で書いてもいい"></label><div class="acts"><button class="primary grow" data-k="read">読み始める（${blockMin()}分で約${p.block}ページ）</button></div>${Tr.card(id)}
-  ${g.toc.length ? `<h3>目次</h3><div class="toc">${g.toc.map((t, i) => { const x = toPdf(cur, t.page) ?? cur.at?.p?.[i]; return `<button ${x == null ? 'disabled' : `data-p="${x}"`}><span>${esc(t.title)}${first.has(i) ? `<em>先に読む：${esc(first.get(i))}</em>` : ''}</span><small>${t.page || (x != null ? x + 1 : '')}</small></button>`; }).join('')}</div>${g.printed?.length && g.toc.some(t => t.page) ? `<p class="sub">押した章とページがずれるときは、ここで直せます（今は${cur.shift || 0}ページ）。</p><div class="seg"><button data-h="-1">1ページ前へ</button><button data-h="1">1ページ後ろへ</button></div>` : '<p class="sub" id="gAt"></p>'}` : '<p class="sub">目次のページは見つかりませんでした。</p>'}<button class="link" data-k="toc">目次を読み直す（約1円）</button>`, () => { const v = $('gQ')?.value.trim(); if (v && cur?.id === id) { S.save('book', id, { question: v }); cur = S.book(id); head(); } }).onclick = async e => {
+  const tg = Tr.ready(id) ? Tr.of(id).pre.gains.map(x => x.t) : null, qs = tg ?? [], own = (g.questions ?? []).includes(cur.question) || qs.includes(cur.question) ? '' : cur.question || '';
+  dlg('予告編と目次', `${Tr.card(id)}<h3>${tg ? 'この本で分かること。読む目的を、1つ選ぶ' : '読む目的（なくてもいい）'}</h3>${tg ? `<div class="pick">${qs.map((q, i) => `<button data-q="${i}" class="${q === cur.question ? 'on' : ''}">${esc(q)}</button>`).join('')}</div>` : ''}<label>${tg ? '自分の言葉で書く' : '何を知るために読むか。書いておくと、開くたびに数秒だけ出ます'}<input id="gQ" value="${esc(own)}" placeholder="例：部下への聞き方を変えたい"></label><div class="acts"><button class="primary grow" data-k="read">読み始める（${blockMin()}分で約${p.block}ページ）</button></div>
+  ${g.toc.length ? `<h3>目次</h3><div class="toc">${g.toc.map((t, i) => { const x = toPdf(cur, t.page) ?? cur.at?.p?.[i]; return `<button ${x == null ? 'disabled' : `data-p="${x}"`}><span>${esc(t.title)}</span><small>${t.page || (x != null ? x + 1 : '')}</small></button>`; }).join('')}</div>${g.printed?.length && g.toc.some(t => t.page) ? `<p class="sub">押した章とページがずれるときは、ここで直せます（今は${cur.shift || 0}ページ）。</p><div class="seg"><button data-h="-1">1ページ前へ</button><button data-h="1">1ページ後ろへ</button></div>` : '<p class="sub" id="gAt"></p>'}` : '<p class="sub">目次のページは見つかりませんでした。</p>'}<button class="link" data-k="toc">目次を読み直す（約1円）</button>`, () => { const v = $('gQ')?.value.trim(); if (v && cur?.id === id) { S.save('book', id, { question: v }); cur = S.book(id); head(); } }).onclick = async e => {
     const t = e.target.closest('button'); if (!t) return;
     if (t.dataset.q) { $('gQ').value = ''; await (tg ? Tr.choose(id, +t.dataset.q) : S.save('book', id, { question: qs[t.dataset.q] })); cur = S.book(id); head(); $('dBody').querySelectorAll('[data-q]').forEach(b => b.classList.toggle('on', b === t)); }
     if (t.dataset.k === 'toc') { t.disabled = true; t.textContent = '目次を読んでいます…'; try { await redoToc(id); if (cur?.id === id && t.isConnected) guideDlg(); else toast('目次を読み直しました'); } catch (x) { t.disabled = false; t.textContent = '目次を読み直す（約1円）'; toast(x.message, 1); } return; }
@@ -468,7 +468,7 @@ async function noteDlg(id) {
   const el = dlg('読書ノート', `<p class="sub">線 ${ms.length}本${p.sec ? '・読んだ時間 ' + mins(p.sec) : ''}${b.noteAt ? '・' + md(b.noteAt) + 'に保存済み' : ''}</p>${wait ? `<p class="sub">まだ文字になっていない線が${wait}本あります。</p>` : ''}
   <div class="acts"><button data-k="ai" ${ms.some(m => m.text) ? '' : 'disabled'}>線から下書きを作る</button></div>${ms.length ? '' : '<p class="sub">線がないので下書きは作れません。自分で書いて保存できます。</p>'}
   <label>この本から受け取ったこと<textarea id="n1">${esc(n.summary)}</textarea></label><label>要点（1行に1つ）<textarea id="n2" rows="5">${esc((n.points ?? []).map(x => x.text + (x.page ? `（p.${x.page}）` : '')).join('\n'))}</textarea></label>
-  ${b.question ? `<label>問いへの答え：${esc(b.question)}<textarea id="n3">${esc(n.answer)}</textarea></label>` : ''}<label>試すこと（1行に1つ）<textarea id="n4">${esc((n.actions ?? []).join('\n'))}</textarea></label>
+  ${b.question ? `<label>読む目的への答え：${esc(b.question)}<textarea id="n3">${esc(n.answer)}</textarea></label>` : ''}<label>試すこと（1行に1つ）<textarea id="n4">${esc((n.actions ?? []).join('\n'))}</textarea></label>
   <label>評価</label><div class="seg" id="nS">${[1, 2, 3, 4, 5].map(i => `<button data-star="${i}" class="${n.star === i ? 'on' : ''}">${'☆'.repeat(i)}</button>`).join('')}</div><label>読み終えた日<input type="date" id="nD" value="${b.finished ? day(b.finished) : ''}"></label>
   <h3>保存先（NotionのBook List）</h3><div class="pick" id="nB"><p class="sub">${b.notion ? 'この本のページに保存します。' : 'Book Listを調べています…'}</p></div><p class="err" id="nE"></p><div class="acts"><button class="primary grow" data-k="save" ${b.notion ? '' : 'disabled'}>Book Listに保存</button></div>`, () => keep());
   let star = n.star, to = b.notion ? { id: b.notion, url: b.url } : null, dead = false, busy = false; const lines = v => v.split('\n').map(s => s.replace(/^\s*[-・]\s*/, '').trim()).filter(Boolean);
@@ -595,8 +595,8 @@ navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.open) fr
 // ── 自動でやること：勝手に動くものを、料金つきで1か所にまとめる ──
 const AUTO = [
   ['本棚を開いている間', [['isbn', '奥付から書名と著者を入れる', '無料。iPadの中で、最後と初めの最大17ページだけ読む。自分で直した書名は変えない']]],
-  ['本を開いて読んでいる間', [['auto', '本の文字を読み取っておく', '無料。iPadの中で読む。検索やコピーに使う。電池は少し多く使う'], ['greet', '開くたびに、読む目的を出す', '無料。予告編で選んだ目的を、数秒だけ']]],
-  ['AIを使うもの（料金がかかる）', [['pre', '追加した本の予告編を作っておく', '1冊約8円。追加して1分ほどで、読む前に見られる'], ['rest', '予告編を作った本の、残りのページを見ておく', '300ページで約12円。答え合わせに使う。本を半分読んだころに1回だけ。オフなら、答え合わせを開いたときに見る'], ['guide', '新しい本の目次と問いを作る', '1冊約2円。初めて開いて12秒ほどあとに、1回だけ'], ['mark', 'iPadで読めなかった線の文を、AIで読む', '1か所1円まで。線はまずiPadの中で無料で読むので、使うのはまれ']]],
+  ['本を開いて読んでいる間', [['auto', '本の文字を読み取っておく', '無料。iPadの中で読む。検索やコピーに使う。電池は少し多く使う'], ['greet', '開くたびに、読む目的を出す', '無料。予告編で選んだか、自分で書いた目的を、数秒だけ']]],
+  ['AIを使うもの（料金がかかる）', [['pre', '追加した本の予告編を作っておく', '1冊約8円。追加して1分ほどで、読む前に見られる'], ['rest', '予告編を作った本の、残りのページを見ておく', '300ページで約12円。答え合わせに使う。本を半分読んだころに1回だけ。オフなら、答え合わせを開いたときに見る'], ['guide', '新しい本の目次を読み取る', '1冊約1円。章へ飛ぶ・章ごとに音声を作るのに使う。初めて開いて12秒ほどあとに、1回だけ'], ['mark', 'iPadで読めなかった線の文を、AIで読む', '1か所1円まで。線はまずiPadの中で無料で読むので、使うのはまれ']]],
 ];
 const autoSum = () => { const on = k => rs()[k] !== false, n = AUTO.flatMap(g => g[1]).filter(x => on(x[0])).length, ai = AUTO[2][1].filter(x => on(x[0])).length; return `${n}つオン。${ai ? `そのうちAIを使うもの（料金がかかる）は${ai}つ` : 'AIは自動では動きません（料金0円）'}`; };
 // 裏で動くことの一覧。ふだんは閉じておき、押したときだけ開く。スイッチのある所には、いまオンかオフかも出す
@@ -605,7 +605,7 @@ function flow() {
   return `<details class="how"><summary>本を追加してから読み終わるまでの動き</summary>
     <h4>追加したとき</h4>${ol([li('表紙を作り、余白と縦書き・横書きを調べる', '無料。iPadの中で'), li('予告編を作っておく', '約8円。1分ほど', 'pre')])}
     <h4>本棚を開いている間</h4>${ol([li('奥付から書名と著者を入れる', '無料。iPadの中で、最大17ページ。分かったら本棚の上に知らせが出る', 'isbn')])}
-    <h4>本を開いたとき</h4>${ol([li('すぐ本文を出す', '下のことは全部裏でやるので、待たずに読めます'), li('読む目的を数秒出す', '無料。予告編で目的を選んだ本だけ', 'greet'), li('5秒ほどあと：本の文字を読み取り始める', '無料。検索やコピーに使う。文字入りのPDFではしない。本を閉じると止まり、次は続きから', 'auto'), li('12秒ほどあと：目次と問いを作る', '約2円。初めて開いたときに1回だけ', 'guide')])}
+    <h4>本を開いたとき</h4>${ol([li('すぐ本文を出す', '下のことは全部裏でやるので、待たずに読めます'), li('読む目的を数秒出す', '無料。予告編で目的を選ぶか、自分で書いた本だけ', 'greet'), li('5秒ほどあと：本の文字を読み取り始める', '無料。検索やコピーに使う。文字入りのPDFではしない。本を閉じると止まり、次は続きから', 'auto'), li('12秒ほどあと：目次を読み取る', '約1円。初めて開いたときに1回だけ。章へ飛ぶ・章ごとの音声に使う', 'guide')])}
     <h4>読んでいる間</h4>${ol([li('線を引いた文を文字にする', '無料。まずiPadの中で読む'), li('iPadで読めなかった線を、AIで読む', '1か所1円まで', 'mark'), li('半分読んだころ：残りのページを見る', '300ページで約12円。予告編を作った本だけ。答え合わせに使う', 'rest')])}
     <h4>ボタンを押したときだけ</h4>${ol([li('予告編を作る', '約8円。本の情報から'), li('答え合わせ', '数円。読み終わったあと、本の情報から'), li('段落を長押ししてAIに聞く', '1回1〜2円'), li('読書ノートの下書き', '線が多いほど上がる'), li('AIで本の文字を速く読み取る', '1ページ約0.13円。検索の画面から'), li('音声を作る', '無料枠の中で。用意を始めた本は、続きも自動で作る')])}
     <h4>止まるとき</h4>${ol([li('ほかのアプリに切り替えたとき', '全部止まります。戻ると続きから。音声の続きだけは、クラウドで進みます'), li('ページをめくっているとき', '重い作業は、指を離して0.9秒は始めません')])}

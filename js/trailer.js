@@ -120,7 +120,7 @@ export function trailer(C) {
   // この本で分かること（答えのページが本にあるものだけ）。選んだものを、読む目的（book.question）にする
   const goals = (id, v) => v.pre.gains.map((x, i) => `<button data-g="${i}" aria-pressed="${S.book(id).question === x.t}">${ph(x.t)}</button>`).join('');
   async function choose(id, i) { await S.save('book', id, { question: of(id).pre.gains[i].t }); await save(id, { goal: i }); C.renew(id); C.sync(); }
-  const goal = id => { const b = S.book(id), q = b?.question; return q && of(id)?.pre && !(b.guide?.questions ?? []).includes(q) ? q : ''; };   // 目次だけから作った前の問いは、本に答えがあるとは限らないので使わない
+  const goal = id => { const b = S.book(id), q = b?.question; return q && !(b.guide?.questions ?? []).includes(q) ? q : ''; };   // 前の版が目次だけから作った問いは、本に答えがあるとは限らないので使わない
   // 本を開いたとき、本文の上に読む目的を数秒だけ出す（待たせない・めくるじゃまをしない）
   function greet(id) {
     const q = goal(id); if (!q) return; $('greet')?.remove(); const d = document.createElement('div'); d.id = 'greet'; d.setAttribute('role', 'status'); d.innerHTML = `<small>読む目的</small>${ph(q)}`; $('reader').append(d);
