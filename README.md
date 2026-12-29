@@ -41,6 +41,7 @@
 - 起動時に続きを開くときは本棚を作らない。アプリの部品は、しまってある分をすぐ使う（sw.js）
 
 ## 買い物の前のお知らせ（js/nudge.js・関数 deepbook-nudge）
+- 今のやり方：ショートカットが `?k=合言葉&ask=1` を呼び、「おわり」なら止まる。その日の1回目（「よむ」）だけ、Kindle・楽天Kobo・Deepreader・買い物を続ける、から選ぶメニューを出す。Webの通知にはボタンを付けられないため。Deepreaderは `webapp://https://…` で開く。下は前の、通知のやり方
 - iPadのショートカット（Amazon・楽天を開いたとき）が `deepbook-nudge?k=合言葉` を呼ぶと、その日の1回目だけ通知を送る。押すと読みかけの本の続き（`?b=本のid`）が開く。AIは使わない
 - 1日1回は `dp_config` の `nudge_day` で見る。宛先は `dp_push_subs`。通知の鍵はほかの自作アプリと共通
 - 表紙：端末の中（`c:本`）が元の大きさ、記録の `cover`（`cv-本`、横280pxのJPEG）がクラウドの小さい控え。`coverOf` / `setCover` / `sendCovers`

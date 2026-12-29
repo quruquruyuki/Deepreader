@@ -1,6 +1,7 @@
 // Deepreader 用 Supabase Edge Function：買い物アプリを開いたときに、1日1回だけ「続きを読もう」と知らせる
 // GET ?k=合言葉 … iPadのショートカット（オートメーション）から呼ぶ。その日の1回目だけ、読みかけの本の続きを通知する
-// POST action: state / sub / unsub / test … アプリから呼ぶ（ログインした本人だけ）
+// GET ?k=合言葉&ask=1 … 通知は送らず、その日の1回目かどうかだけを文字で返す（よむ／おわり）。選ぶ画面はショートカットが出す
+// POST action: state / sub / unsub / test / reset（今日の1回をやり直せるようにする） … アプリから呼ぶ（ログインした本人だけ）
 // 通知の鍵（VAPID）は運動ログ・日記・Re-mindと共通（wl_secrets の vapid_public / vapid_private）。AIは使わない
 import webpush from "npm:web-push@3.6.7";
 
@@ -37,8 +38,7 @@ async function message(user: string) {
   const rows = await rest(`dp_items?user_id=eq.${user}&kind=eq.book&data->>status=eq.reading&select=id,data`);
   const b = (rows ?? []).filter((r: any) => !r.data.deleted).sort((x: any, y: any) => (y.data.last ?? 0) - (x.data.last ?? 0))[0];
   if (!b) return { title: "買い物の前に1ページ", body: "本棚から1冊、開いてみませんか", url: "./" };
-  const t = String(b.data.title ?? ""), name = t.length > 24 ? t.slice(0, 24) + "…" : t;
-  return { title: "買い物の前に1ページ", body: `『${name}』の続き、${(b.data.page ?? 0) + 1}ページから`, url: `./?b=${encodeURIComponent(b.id)}`, book: b.id };
+  return { title: "買い物の前に1ページ", body: "読みかけの本を、少しだけ開いてみませんか", url: `./?b=${encodeURIComponent(b.id)}`, book: b.id };
 }
 
 // 届いた端末の数を返す。もう使われていない宛先は消す
@@ -61,13 +61,14 @@ async function send(subs: any[]) {
   return sent;
 }
 
-async function nudge(k: string) {
+async function nudge(k: string, ask: boolean) {
   const key = await config("nudge_key");
   if (!key || k !== key) return text("合言葉がちがいます。Deepreaderの設定から、アドレスをコピーし直してください", 401);
-  const subs = await rest("dp_push_subs?select=*");
-  if (!subs?.length) return text("通知を受け取る端末がありません。Deepreaderの設定でオンにしてください");
+  const subs = ask ? [] : await rest("dp_push_subs?select=*");
+  if (!ask && !subs?.length) return text("通知を受け取る端末がありません。Deepreaderの設定でオンにしてください");
   // 日付を書きかえられた1回だけが送る（同時に呼ばれても2回送らない）
   const d = today(), won = await rest(`dp_config?key=eq.nudge_day&value=neq.${d}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ value: d }) });
+  if (ask) return text(won?.length ? "よむ" : "おわり");
   if (!won?.length) return text("今日はもう知らせました");
   const n = await send(subs);
   if (!n) await rest("dp_config?key=eq.nudge_day", { method: "PATCH", body: JSON.stringify({ value: "" }) });
@@ -77,7 +78,7 @@ async function nudge(k: string) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   try {
-    if (req.method === "GET") return await nudge(new URL(req.url).searchParams.get("k") ?? "");
+    if (req.method === "GET") { const q = new URL(req.url).searchParams; return await nudge(q.get("k") ?? "", q.get("ask") === "1"); }
     const user = await allowedUser(req);
     if (!user) return json({ error: "ログインし直してください" }, 401);
     const b = await req.json(), ep = String(b.endpoint ?? b.sub?.endpoint ?? "");
@@ -91,6 +92,8 @@ Deno.serve(async (req) => {
       const subs = await rest(`dp_push_subs?user_id=eq.${user}&endpoint=eq.${encodeURIComponent(ep)}&select=*`);
       if (!subs?.length) return json({ error: "この端末の通知がオフになっています。オンにし直してください" }, 400);
       if (!await send(subs)) return json({ error: "通知を送れませんでした。オフにしてから、もう一度オンにしてください" }, 502);
+    } else if (b.action === "reset") {
+      await rest("dp_config?key=eq.nudge_day", { method: "PATCH", body: JSON.stringify({ value: "" }) });
     } else if (b.action !== "state") return json({ error: "不明な処理" }, 400);
     const on = ep ? !!(await rest(`dp_push_subs?user_id=eq.${user}&endpoint=eq.${encodeURIComponent(ep)}&select=endpoint`))?.length : false;
     return json({ on, url: `https://oqtyorwlrnrcyjxiassg.supabase.co/functions/v1/deepbook-nudge?k=${await config("nudge_key")}` });
