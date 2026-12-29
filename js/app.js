@@ -1,4 +1,4 @@
-import { hush } from './calm.js';
+import { hush, calm } from './calm.js';
 import * as S from './store.js';
 import { openPdf, draw, free, jpeg, findCrop, findDir, warm } from './pdf.js';
 import { Reader, cropMark } from './reader.js';
@@ -75,6 +75,8 @@ async function sync() {
   } catch (e) { console.warn('sync', e); } finally { syncing = false; if (again) { again = false; syncSoon(); } }
 }
 S.setOnDirty(() => syncSoon());
+// 本棚を開いたままのとき、ほかの端末の変更を1分ごとに受け取る（読んでいる間・窓が出ている間・触っている間はしない）
+setInterval(() => { if (!document.hidden && !cur && !importing && !$('shelf').hidden && !$('dlg').open && calm()) sync(); }, 60000);
 // 別の端末で耳で聞いた分が届いたとき（本を開いている途中に届いたときも）。1回の聞いた分につき1度だけ知らせる
 const byEar = b => !!b?.earAt && b.last - b.earAt < 2000;   // 最後に進めたのが耳で聞いたとき
 function heardOn(open = false) {
