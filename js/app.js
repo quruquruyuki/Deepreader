@@ -20,8 +20,10 @@ const show = id => { for (const s of ['login', 'shelf', 'reader']) $(s).hidden =
 // 画面の上の端の色を、今の画面に合わせる
 // 画面のいちばん上（時計のある所）の色。本棚は木の色、読む画面はシステムに合わせて昼は白・夜は黒
 const night = matchMedia('(prefers-color-scheme: dark)');
+// iOS 26からは、いちばん上に固定された部品の色が時計の所の色になる。しかも部品が増えたときしか見直さないので、色を変えるたびに作り直す（目には見えない）
+function edge(c) { document.getElementById('edge')?.remove(); const d = document.createElement('div'); d.id = 'edge'; d.setAttribute('aria-hidden', 'true'); d.style.backgroundColor = c; document.body.append(d); }
 let tintT; function tint() {
-  const c = !$('trail').hidden ? ($('trail').className === 'pre' ? '#12161c' : '#f6f1e6') : !$('shelf').hidden ? ($('shelf').classList.contains('wood') ? '#3d2110' : '#ffffff') : !$('reader').hidden && night.matches ? '#000000' : '#ffffff', put = () => { document.documentElement.style.background = document.body.style.background = c; const o = document.querySelector('meta[name=theme-color]'), m = o.cloneNode(); m.content = c; o.replaceWith(m); };   // 入れ直さないと、iPhoneが前の画面の色を残すことがある
+  const c = !$('trail').hidden ? ($('trail').className === 'pre' ? '#12161c' : '#f6f1e6') : !$('shelf').hidden ? ($('shelf').classList.contains('wood') ? '#3d2110' : '#ffffff') : !$('reader').hidden && night.matches ? '#000000' : '#ffffff', put = () => { document.documentElement.style.background = document.body.style.background = c; const o = document.querySelector('meta[name=theme-color]'), m = o.cloneNode(); m.content = c; o.replaceWith(m); edge(c); };   // 入れ直さないと、iPhoneが前の画面の色を残すことがある
   put(); clearTimeout(tintT); tintT = setTimeout(put, 350);
 }
 night.addEventListener('change', tint);
@@ -81,7 +83,7 @@ function heardOn(open = false) {
 let onClose, openedAt = 0;
 function dlg(title, html, close) { $('dTitle').textContent = title; $('dBody').innerHTML = html; $('dBody').scrollTop = 0; onClose = close; if (!$('dlg').open) { $('dlg').showModal(); openedAt = Date.now(); } return $('dBody'); }
 // 閉じたときの処理は、close イベント（遅れて届く）を待たずにここで行う
-const shut = () => { if (!$('dlg').open) return; const f = onClose; onClose = null; f?.(); $('dlg').close(); };
+const shut = () => { if (!$('dlg').open) return; const f = onClose; onClose = null; f?.(); $('dlg').close(); tint(); };
 $('dClose').onclick = shut; $('dlg').addEventListener('cancel', e => { e.preventDefault(); shut(); });
 $('dlg').addEventListener('click', e => { if (e.target === $('dlg') && Date.now() - openedAt > 400) shut(); });
 

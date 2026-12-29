@@ -72,12 +72,18 @@ export function asker(C) {
     } else {
       say('ページの画像を用意しています…'); q.img = await marked(P, i, h.x, h.y); if (!alive()) return;
     }
-    box.innerHTML = `${q.text ? `<blockquote class="aq" tabindex="0">${esc(q.text)}</blockquote>` : '<p class="sub">赤い丸をつけた辺りの段落を、AIが画像から読んで説明します。</p>'}<div id="aLog"></div><div class="acts" id="aActs" hidden><button data-k="easy">もっとやさしく</button><button data-k="eg">例えで</button><button data-k="copy">コピー</button></div><form id="aF" class="af" hidden><input id="aQ" enterkeyhint="send" placeholder="ここについて聞く（例：なぜそう言えるの？）" aria-label="ここについて聞く" maxlength="400"><button class="primary">聞く</button></form><p class="sub ay" id="aY"></p>`;
+    box.innerHTML = `${q.text ? `<blockquote class="aq" tabindex="0">${esc(q.text)}</blockquote>` : '<p class="sub">赤い丸をつけた辺りの段落を、AIが画像から読んで説明します。</p>'}<div id="aLog"></div><div id="aFt"></div><p class="sub ay" id="aY"></p>`;
     const turns = []; let yen = 0;
+    // 答えの下のボタンと入力欄。隠しておいて後から出すと、iPhoneで中の文字だけ描かれないことがあるので、答えが出そろって画面が落ち着いてから新しく作る
+    const foot = () => requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (!alive() || ctl) return; const d = document.createElement('div'); d.innerHTML = '<div class="acts" id="aActs"><button type="button" data-k="easy">もっとやさしく</button><button type="button" data-k="eg">例えで</button><button type="button" data-k="copy">コピー</button></div><form id="aF" class="af"><input id="aQ" enterkeyhint="send" placeholder="ここについて聞く（例：なぜそう言えるの？）" aria-label="ここについて聞く" maxlength="400"><button class="primary">聞く</button></form>'; $('aFt').replaceChildren(d);
+      $('aF').onsubmit = ev => { ev.preventDefault(); const v = $('aQ').value.trim(); if (!v) return; $('aQ').blur(); ask('q', v); };
+      for (const t of [120, 600]) setTimeout(() => { if (!d.isConnected) return; d.style.transform = 'translateZ(0)'; requestAnimationFrame(() => requestAnimationFrame(() => { d.style.transform = ''; })); }, t);   // 念のため、もう一度描かせる
+    }));
     const ask = async (next, text) => {
       if (!alive() || ctl) return; const log = $('aLog'), out = document.createElement('div'); out.className = 'aa';
       if (turns.length) { turns.at(-1).next = next; turns.at(-1).q = text; log.insertAdjacentHTML('beforeend', `<p class="you">${esc(next === 'easy' ? 'もっとやさしく' : next === 'eg' ? '例えで' : text)}</p>`); }
-      out.innerHTML = '<p class="sub wait">考えています…</p>'; log.append(out); out.scrollIntoView({ block: 'nearest' }); $('aActs').hidden = $('aF').hidden = true;
+      out.innerHTML = '<p class="sub wait">考えています…</p>'; log.append(out); out.scrollIntoView({ block: 'nearest' }); $('aFt').replaceChildren();
       let s = '', c = ctl = new AbortController();
       try {
         const r = await C.stream({ action: 'explain', ...q, turns: turns.map(t => ({ a: t.a, next: t.next, q: t.q })) }, t => { if (!alive()) return; s += t; out.innerHTML = fmt(s); }, c.signal);
@@ -85,7 +91,7 @@ export function asker(C) {
         $('aY').textContent = yen ? `ここまで約${yen < 1 ? yen.toFixed(1) : Math.round(yen)}円` : '';
       } catch (x) { if (!alive()) return; out.innerHTML = `<p class="err">${esc(x.message)}</p><button data-k="again">もう一度</button>`; out._retry = [next, text]; if (turns.length) delete turns.at(-1).next; }
       finally { if (ctl === c) ctl = null; }
-      if (!alive()) return; $('aActs').hidden = $('aF').hidden = !turns.length;
+      if (alive() && turns.length) foot();
     };
     box.onclick = async ev => {
       const g = ev.target.closest('.aq'); if (g) return void g.classList.toggle('open');
@@ -94,7 +100,6 @@ export function asker(C) {
       if (k === 'copy') { const s = turns.map(x => x.a).join('\n\n'); try { await navigator.clipboard.writeText(s); toast('コピーしました'); } catch { toast('コピーできませんでした', 1); } return; }
       if (k === 'easy' || k === 'eg') ask(k);
     };
-    $('aF').onsubmit = ev => { ev.preventDefault(); const v = $('aQ').value.trim(); if (!v) return; $('aQ').value = ''; $('aQ').blur(); ask('q', v); };
     ask();
   }
   // 初めて本を開いたときに1回だけ、使い方を知らせる
