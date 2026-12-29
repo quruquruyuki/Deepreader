@@ -57,7 +57,7 @@ export function ear(C) {
   }
   async function make(b, ch, pages, o, quiet) {
     const cs = chunks(clean(pages)); if (!cs.length) throw new Error('読み上げる文字がありませんでした');
-    job = { title: ch.title, book: b.title, n: 0, all: cs.length, err: '' }; show(); const w = new Worker(new URL('./mp3-worker.js', import.meta.url), { type: 'module' }); let lock;
+    job = { title: ch.title, book: b.title, bid: b.id, n: 0, all: cs.length, err: '' }; show(); const w = new Worker(new URL('./mp3-worker.js', import.meta.url), { type: 'module' }); let lock;
     const put = (m, tr) => new Promise((ok, ng) => { w.onmessage = ({ data }) => data.err ? ng(new Error(data.err)) : ok(data); w.onerror = () => ng(new Error('MP3にできませんでした')); w.postMessage(m, tr ?? []); });
     try {
       lock = await navigator.wakeLock?.request('screen').catch(() => null); await put({ start: 1 }); const marks = []; let sec = 0, yen = 0; const jobs = new Map(), get = i => { if (i < cs.length && !jobs.has(i)) { const q = part(cs[i].t, o); q.catch(() => {}); jobs.set(i, q); } return jobs.get(i); };
@@ -75,7 +75,7 @@ export function ear(C) {
       const read = async max => { while (i <= c.z && had(i)) i = had(i).to + 1; const a = i, ps = []; let len = 0; while (i <= c.z && len < max && !had(i)) { if (C.pdf() !== P) throw new Error('本が閉じられたので、ここまでにしました'); me.p = i; if (!job) show(); const p = await C.need(i); ps.push(p); len += p.text.replace(/\s/g, '').length; i++; } return ps.length ? { a, z: i - 1, ps } : null; };
       for (let q = read(1500), x; (x = await q);) { q = read(5000); q.catch(() => {}); if (chunks(clean(x.ps)).length) await make(b, { title: `${/ページ分$/.test(c.title) ? "" : c.title + "　"}${x.a + 1}〜${x.z + 1}ページ`, a: x.a, z: x.z }, x.ps, o, k++ > 0); }
       toast(k ? `「${c.title.slice(0, 24)}」の音声が最後までできました` : 'ここの音声は、もう作ってあります');
-    } catch (e) { if (!job?.err) job = { title: c.title, book: b.title, n: 0, all: 1, err: e.message }; } finally { run = null; show(); lock?.release().catch(() => {}); }
+    } catch (e) { if (!job?.err) job = { title: c.title, book: b.title, bid: b.id, n: 0, all: 1, err: e.message }; } finally { run = null; show(); lock?.release().catch(() => {}); }
   }
   async function upload(id) {
     const d = await S.get('blobs', 'a:' + id); if (!d) throw new Error('音声がこの端末にありません'); const { url } = await api({ action: 'put', id }, FN);
@@ -190,14 +190,28 @@ export function ear(C) {
   }
   // ホームの「耳で聞く」
   let shown = '';
+  // 音声1本分の行。押したときの動きは act
+  const rows = (a, foot = () => '', bk) => a.map(x => { const on = now === x.id && !A.paused, r = x.done ? 0 : x.sec - (x.pos || 0), c = cover(x.book); return `<div class="er${x.done ? ' dn' : ''}"><button class="ep" ${has.has(x.id) ? `data-play="${x.id}"` : `data-get="${x.id}"`} ${getting.has(x.id) || !has.has(x.id) && !x.up ? 'disabled' : ''} aria-label="${has.has(x.id) ? (on ? '止める' : '再生') : '受け取る'}">${ic(has.has(x.id) ? (on ? 'pause' : 'play') : 'down')}</button>${c ? `<img src="${c}" alt="">` : ''}<div><b>${esc(x.title)}</b>${bk === false ? '' : `<small>${esc(x.bt)}</small>`}<small>${getting.has(x.id) ? '受け取っています…' : !has.has(x.id) ? (x.up ? `${mins(x.sec)}・この端末にはまだありません（${(x.size / 1e6).toFixed(1)}MB）` : '作った端末から、まだ送られていません') : x.done ? `聞き終えた・${mins(x.sec)}` : x.pos ? `あと${mins(r)}` : mins(x.sec)}${x.tier === 'light' ? '・軽い声' : ''}</small>${foot(x)}${has.has(x.id) && !x.up ? `<button class="link" data-up="${x.id}">iPhoneへ送り直す</button>` : ''}</div><button class="ghost" data-rm="${x.id}" aria-label="消す">${ic('x')}</button></div>`; }).join('');
+  // 音声のある本・いま作っている本（ホームの「音読」の欄）
+  function books() {
+    const m = new Map(), put = id => { if (id && S.book(id) && !m.has(id)) m.set(id, []); return m.get(id); }; for (const x of list().sort((p, q) => q.at - p.at)) put(x.book)?.push(x); for (const v of onBooks()) put(v.book); put(job?.bid); put(run?.book);
+    return [...m].map(([id, a]) => { const left = a.filter(x => !x.done).reduce((n, x) => n + x.sec - (x.pos || 0), 0), on = !!avOf(id)?.on; return { id, note: job?.bid === id ? (job.err ? '音声作りが止まりました' : `作っています（${job.n} / ${job.all}）`) : run?.book === id ? '作っています' : !a.length ? '用意しています' : `${left ? `あと${mins(left)}` : '聞き終えた'}${on ? '・続きも用意中' : ''}` }; });
+  }
+  // 「音読」の欄の本を押したとき：その本の音声の一覧
+  function open(id) { const b = S.book(id); if (!b) return; const d = dlg(b.title, `<div id="erD" data-b="${id}"></div>`); d.onclick = act; inDlg(); show(); }
+  function inDlg() {
+    const e = $('erD'); if (!e || !$('dlg').open) return; const id = e.dataset.b, a = list().filter(x => x.book === id).sort((x, y) => (x.done || 0) - (y.done || 0) || x.from - y.from), j = job?.bid === id ? job : null, h = `${j ? `<div class="ej"><p>${j.err ? `音声作りが止まりました：${esc(j.err)}` : `「${esc(j.title)}」の音声を作っています（${j.n} / ${j.all}）`}</p>${j.err ? '<button data-e="x">閉じる</button>' : `<i><b style="width:${j.n / j.all * 100}%"></b></i>`}</div>` : run?.book === id ? `<div class="ej"><p>「${esc(run.title)}」を順に音声にしています。いま${run.p + 1}ページの文字を読んでいます</p></div>` : ''}${rows(a, undefined, false) || (j || run?.book === id ? '' : '<p class="sub">音声を用意しています。できると、ここに出ます。</p>')}<p class="sub">新しく作るときは、本を開いて「耳で聞く」のボタンから作れます。</p><div class="acts"><button data-info="${id}">本の情報</button></div>`;
+    if (e._h !== h) { e._h = h; e.innerHTML = h; }
+  }
   async function show() {
     const ks = await S.keys('blobs', IDBKeyRange.bound('a:', 'a:\uffff')); has.clear(); for (const k of ks) has.add(k.slice(2)); for (const k of ks) if (!S.audio(k.slice(2))) { S.del('blobs', k); S.del('blobs', 'y:' + k.slice(2)); } btn();
     let a = list().sort((x, y) => (x.done || 0) - (y.done || 0) || (y.pos > 0) - (x.pos > 0) || (x.book === y.book ? x.from - y.from : y.at - x.at)); box.hidden = !a.length && !job && !run && !onBooks().length; stateOnce();
     // 自動で用意している本は、次に聞く1本だけ出す
     const av = new Map(onBooks().map(v => [v.book, v])), inf = new Map(); for (const [id] of av) { const bk = S.book(id), L = a.filter(x => x.book === id && !x.done && x.to >= (bk.page || 0)).sort((x, y) => x.from - y.from); inf.set(id, { first: L[0]?.id, rest: L.slice(1).reduce((n, x) => n + x.sec - (x.pos || 0), 0), n: a.filter(x => x.book === id).length, bk }); }
-    const all = a; a = a.filter(x => !av.has(x.book) || opened.has(x.book) || inf.get(x.book).first === x.id).sort((x, y) => (av.has(y.book) && inf.get(y.book).first === y.id) - (av.has(x.book) && inf.get(x.book).first === x.id)); const foot = x => { const f = av.has(x.book) && inf.get(x.book); return f && f.first === x.id ? `<small>${f.rest ? `このあと${mins(f.rest)}ほど用意ずみ` : '続きを用意しています'}</small>${f.n > 1 ? `<button class="link" data-all="${x.book}">${opened.has(x.book) ? '1本だけにする' : `全部の回（${f.n}本）`}</button>` : ''}` : ''; };
-    const h = `${a.length || job || run || av.size ? '<h2>耳で聞く</h2>' : ''}${[...av].filter(([id]) => !inf.get(id).first).map(([id]) => `<div class="ej"><p>「${esc(inf.get(id).bk.title)}」の続きの音声を用意しています。できると、ここに出ます。</p></div>`).join('')}${avErr ? `<p class="err">${esc(avErr)}</p>` : ''}${run && !job ? `<div class="ej"><p>「${esc(run.title)}」を順に音声にしています。いま${run.p + 1}ページの文字を読んでいます（${run.z + 1}ページまで）</p></div>` : ''}${job ? `<div class="ej"><p>${job.err ? `「${esc(job.title)}」の音声作りが止まりました：${esc(job.err)}` : `「${esc(job.title)}」の音声を作っています（${job.n} / ${job.all}）`}</p>${job.err ? '<p class="sub">もう一度作ると、できた所の続きから始まります。</p><button data-e="x">閉じる</button>' : `<i><b style="width:${job.n / job.all * 100}%"></b></i>`}</div>` : ''}${a.map(x => { const on = now === x.id && !A.paused, r = x.done ? 0 : x.sec - (x.pos || 0), c = cover(x.book); return `<div class="er${x.done ? ' dn' : ''}"><button class="ep" ${has.has(x.id) ? `data-play="${x.id}"` : `data-get="${x.id}"`} ${getting.has(x.id) || !has.has(x.id) && !x.up ? 'disabled' : ''} aria-label="${has.has(x.id) ? (on ? '止める' : '再生') : '受け取る'}">${ic(has.has(x.id) ? (on ? 'pause' : 'play') : 'down')}</button>${c ? `<img src="${c}" alt="">` : ''}<div><b>${esc(x.title)}</b><small>${esc(x.bt)}</small><small>${getting.has(x.id) ? '受け取っています…' : !has.has(x.id) ? (x.up ? `${mins(x.sec)}・この端末にはまだありません（${(x.size / 1e6).toFixed(1)}MB）` : '作った端末から、まだ送られていません') : x.done ? `聞き終えた・${mins(x.sec)}` : x.pos ? `あと${mins(r)}` : mins(x.sec)}${x.tier === 'light' ? '・軽い声' : ''}</small>${foot(x)}${has.has(x.id) && !x.up ? `<button class="link" data-up="${x.id}">iPhoneへ送り直す</button>` : ''}</div><button class="ghost" data-rm="${x.id}" aria-label="消す">${ic('x')}</button></div>`; }).join('')}`;
-    if (h !== shown) { shown = h; box.innerHTML = h; } bar();
+    const all = a, hero = C.hero(); for (const id of [...av.keys()]) if (id !== hero) av.delete(id); const jb = job?.bid === hero ? job : null, rb = run?.book === hero ? run : null; a = a.filter(x => x.book === hero);   // ホームに出すのは、上に大きく出ている本の音声だけ
+    box.hidden = !a.length && !jb && !rb && !av.size; a = a.filter(x => !av.has(x.book) || opened.has(x.book) || inf.get(x.book).first === x.id).sort((x, y) => (av.has(y.book) && inf.get(y.book).first === y.id) - (av.has(x.book) && inf.get(x.book).first === x.id)); const foot = x => { const f = av.has(x.book) && inf.get(x.book); return f && f.first === x.id ? `<small>${f.rest ? `このあと${mins(f.rest)}ほど用意ずみ` : '続きを用意しています'}</small>${f.n > 1 ? `<button class="link" data-all="${x.book}">${opened.has(x.book) ? '1本だけにする' : `全部の回（${f.n}本）`}</button>` : ''}` : ''; };
+    const h = `${a.length || jb || rb || av.size ? '<h2>耳で聞く</h2>' : ''}${[...av].filter(([id]) => !inf.get(id).first).map(([id]) => `<div class="ej"><p>「${esc(inf.get(id).bk.title)}」の続きの音声を用意しています。できると、ここに出ます。</p></div>`).join('')}${avErr && av.size ? `<p class="err">${esc(avErr)}</p>` : ''}${rb && !jb ? `<div class="ej"><p>「${esc(rb.title)}」を順に音声にしています。いま${rb.p + 1}ページの文字を読んでいます（${rb.z + 1}ページまで）</p></div>` : ''}${jb ? `<div class="ej"><p>${jb.err ? `「${esc(jb.title)}」の音声作りが止まりました：${esc(jb.err)}` : `「${esc(jb.title)}」の音声を作っています（${jb.n} / ${jb.all}）`}</p>${jb.err ? '<p class="sub">もう一度作ると、できた所の続きから始まります。</p><button data-e="x">閉じる</button>' : `<i><b style="width:${jb.n / job.all * 100}%"></b></i>`}</div>` : ''}${rows(a, foot)}`;
+    if (h !== shown) { shown = h; box.innerHTML = h; } bar(); C.earList(); inDlg();
     // 聞いていない音声は、ホームを開いたときに受け取っておく
     if (navigator.onLine && cfg.get('in', 0)) { const g = [...all].sort((x, y) => x.book === y.book ? x.from - y.from : 0).find(x => x.up && !x.done && x.to >= (S.book(x.book)?.page || 0) && !has.has(x.id) && !tried.has(x.id)); if (g && !getting.size) { tried.add(g.id); fetchOne(g.id, true); } }
   }
@@ -216,10 +230,11 @@ export function ear(C) {
   }
   let drag = null; $('mini').addEventListener('input', e => { drag = +e.target.value; bar(); }); $('mini').addEventListener('change', e => { A.currentTime = +e.target.value; drag = null; bar(); });
   $('mini').addEventListener('click', e => { const k = e.target.closest('[data-m]')?.dataset.m; if (k === 'g' && al) { al.follow = true; lit(); } if (k === 'b') skip(-15); if (k === 'f') skip(30); if (k === 'p') A.paused ? A.play() : A.pause(); if (k === 'r') { const R = [1, 1.2, 1.4, 1.6, 1.8, 2, .8], v = R[(R.indexOf(opt().rate) + 1) % R.length]; setOpt({ rate: v }); A.playbackRate = v; bar(); } if (k === 'x') { stop(); lit(); show(); } });
-  box.addEventListener('click', async e => {
-    const t = e.target.closest('button'), d = t?.dataset; if (!d) return; if (d.play) { if (now === d.play && !A.paused) A.pause(); else play(d.play); } if (d.all) { opened.has(d.all) ? opened.delete(d.all) : opened.add(d.all); show(); } if (d.get) fetchOne(d.get); if (d.e) { job = null; show(); } if (d.up) { t.disabled = true; upload(d.up).then(() => toast('送りました'), x => toast(x.message, 1)).finally(show); }
+  async function act(e) {
+    const t = e.target.closest('button'), d = t?.dataset; if (!d) return; if (d.info) return C.info(d.info); if (d.play) { if (now === d.play && !A.paused) A.pause(); else play(d.play); } if (d.all) { opened.has(d.all) ? opened.delete(d.all) : opened.add(d.all); show(); } if (d.get) fetchOne(d.get); if (d.e) { job = null; show(); } if (d.up) { t.disabled = true; upload(d.up).then(() => toast('送りました'), x => toast(x.message, 1)).finally(show); }
     if (d.rm) { const a = S.audio(d.rm); dlg('音声を消す', `<p>「${esc(a.title)}」の音声を、全部の端末から消します。本と読んだ記録は残ります。</p><div class="acts"><button class="danger" id="erY">消す</button></div>`); $('erY').onclick = async () => { shut(); if (now === a.id) stop(); await S.save('audio', a.id, { deleted: true }); await S.del('blobs', 'a:' + a.id); if (a.up) api({ action: 'del', id: a.id }, FN).catch(() => {}); show(); }; }
-  });
+  }
+  box.addEventListener('click', act);
   // 再生をやめて片づける。聞いた所は残す
   function stop() { A.pause(); keep(); now = heard = null; A.removeAttribute('src'); A.load(); if ('mediaSession' in navigator) navigator.mediaSession.metadata = null; }
   // 別の本を開いたら、前の本の音声は片づける
@@ -229,5 +244,5 @@ export function ear(C) {
   function close() { if (here()) A.pause(); al = null; C.rd.setHot([]); }
   // ストレージの画面から消すとき（クラウドの本体は、もう消してある）
   async function drop(id) { if (now === id) stop(); if (S.audio(id)) await S.save('audio', id, { deleted: true }); await S.del('blobs', 'a:' + id); show(); }
-  return { drop, synced, read, turned, close, enter, btn, show, makeDlg, busy: () => run || job && !job.err, playing: () => !A.paused };
+  return { books, open, drop, synced, read, turned, close, enter, btn, show, makeDlg, busy: () => run || job && !job.err, playing: () => !A.paused };
 }

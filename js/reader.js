@@ -1,5 +1,6 @@
 // 読む画面：見開きの組み方、ページ移動（6種類）、表示サイズ、拡大、線を引く
 import { touched, held } from './calm.js';
+import { pick } from './pick.js';
 import { draw, free, sharpen } from './pdf.js';
 const NS = 'http://www.w3.org/2000/svg';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -232,7 +233,7 @@ export class Reader {
       // 指で長押し：その段落をAIに聞く
       clearTimeout(holdT); if (!h && !pen && this.tap?.hold && this.cb.onHold) { const e0 = { clientX: e.clientX, clientY: e.clientY }; let due = performance.now() + 550; const fire = () => { if (mode !== 'wait' || P.size !== 1) return; if (performance.now() - due > 60) { due = performance.now() + 90; holdT = setTimeout(fire, 90); return; }   // 画面が止まっていた後は、離した合図が先に届くのを待つ（押しただけなのに長押しにしない）
         const a = at(e0); if (!a) return; mode = 'done'; this.cb.onHold(a, e0); }; holdT = setTimeout(fire, 550); }
-      if (h) { mode = 'draw'; const g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'mk live'); h.d.querySelector('svg').append(g); live = { d: h.d, g, pts: [{ x: h.x, y: h.y }] }; }
+      if (h) { mode = 'draw'; const g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'mk live'); h.d.querySelector('svg').append(g); const l = live = { d: h.d, g, pts: [{ x: h.x, y: h.y }], vert: this.rtl }; Promise.resolve(this.cb.lines?.(h.d._l.i)).then(L => { const m = L?.filter(x => [...x.t].length > 1), a = m?.length ? m : L; if (!a?.length) return; l.L = L; l.vert = a.filter(x => x.v ?? x.h > x.w * .7).length > a.length / 2; if (live === l && l.pts.length > 1) g.replaceChildren(rect(shapeOf(l), l.d._l.s)); }).catch(() => {}); }
       else { mode = 'wait'; if (!this.box) v0 = { x: el()._x, y: el()._y }; }
     });
     st.addEventListener('pointermove', e => {
@@ -243,7 +244,7 @@ export class Reader {
         const u = el(), W = st.clientWidth / 2, H = st.clientHeight / 2, k = z / z0; u._z = z; u._x = m.x - W - (c0.x - W - v0.x) * k; u._y = m.y - H - (c0.y - H - v0.y) * k; return this.view(u);
       }
       if (start && Math.hypot(p.x - start.x, p.y - start.y) > 9) clearTimeout(holdT);
-      if (mode === 'draw' && live) { live.pts.push(inLeaf(live.d, e)); return live.g.replaceChildren(rect(snap(live.pts, live.d._l.s), live.d._l.s)); }
+      if (mode === 'draw' && live) { live.pts.push(inLeaf(live.d, e)); return live.g.replaceChildren(rect(shapeOf(live), live.d._l.s)); }
       if (this.box || mode === 'three' || mode === 'done') return;
       const dx = p.x - (start?.x ?? 0), dy = p.y - (start?.y ?? 0);
       if (mode === 'wait' && Math.hypot(dx, dy) > 9) {
@@ -264,7 +265,7 @@ export class Reader {
       }
       if (cancel || m === 'done') return;
       if (m === 'up') { if (dy < -90 && this.tap.up) this.cb.onUp?.(); return; }
-      if (m === 'draw' && moved > 10 && l) return this.cb.onStroke(l.d._l.i, toLine(snap(l.pts, l.d._l.s), l.d), l.d._l.s);
+      if (m === 'draw' && moved > 10 && l) return this.cb.onStroke(l.d._l.i, l.L ? shapeOf(l) : toLine(shapeOf(l), l.d), l.d._l.s);
       if (moved < 10 && e.timeStamp - start.t < 600) tapped({ clientX: start.e.clientX, clientY: start.e.clientY, t1: e.timeStamp }, p);
     };
     const tapped = (e, p) => {
@@ -286,13 +287,18 @@ export class Reader {
   place0() { if (!this.box) this.place(0); }
   toggleZoom(p) { const z = this.zoom; if (z > 1.02) { if (this.box) return this.zoomTo(1); const u = this.els.get(this.ui); this.unzoom(u); u._z = 1; this.corner(u, 1); this.view(u, true); } else this.zoomTo(2, p); }
 }
-// 引いた線を、まっすぐな帯にそろえる。囲んだときは四角にする
-export function snap(pts, s) {
-  const xs = pts.map(p => p.x), ys = pts.map(p => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-  const w = (x1 - x0) * s.w, h = (y1 - y0) * s.h, band = Math.min(s.w, s.h) * .03, mid = a => a.slice().sort((p, q) => p - q)[a.length >> 1];
-  if (w > band * 2.2 && h > band * 2.2) return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, o: 'box' };
-  if (h >= w) { const b = band / s.w; return { x: mid(xs) - b / 2, y: y0, w: b, h: y1 - y0, o: 'v' }; }
-  const b = band / s.h; return { x: x0, y: mid(ys) - b / 2, w: x1 - x0, h: b, o: 'h' };
+// 引いた線を、1行分のまっすぐな帯にする。長さは「引き始め」から「今のペン先」まで（戻せば短くなる）。
+// ペンが少し斜めに動いても、太くしたり隣の行を含めたりしない。vert：そのページが縦書きか、was：引き始めてから決まった向き
+export function snap(pts, s, vert, was) {
+  const a = pts[0], z = pts[pts.length - 1], dx = Math.abs(z.x - a.x) * s.w, dy = Math.abs(z.y - a.y) * s.h, band = Math.min(s.w, s.h) * .03, mid = f => { const b = pts.map(f).sort((p, q) => p - q); return b[b.length >> 1]; };
+  const v = was ?? (vert == null ? dy >= dx : vert ? dy * 2 >= dx : dy > dx * 2);
+  if (v) { const b = band / s.w, y = Math.min(a.y, z.y); return { x: mid(p => p.x) - b / 2, y, w: b, h: Math.abs(z.y - a.y), o: 'v' }; }
+  const b = band / s.h, x = Math.min(a.x, z.x); return { x, y: mid(p => p.y) - b / 2, w: Math.abs(z.x - a.x), h: b, o: 'h' };
+}
+// 今の線の形。文字の場所が分かっているページでは、引いている間から行と字にぴったり合わせる
+function shapeOf(l) {
+  const s = l.d._l.s, a = l.pts[0], z = l.pts[l.pts.length - 1], far = Math.hypot((z.x - a.x) * s.w, (z.y - a.y) * s.h) > Math.min(s.w, s.h) * .03, k = snap(l.pts, s, l.vert, l.v); if (far) l.v ??= k.o === 'v';
+  if (!l.L) return k; const wide = k.o === 'v' ? { ...k, x: k.x - k.w * .5, w: k.w * 2 } : { ...k, y: k.y - k.h * .5, h: k.h * 2 }; return (pick(l.L, k) ?? pick(l.L, wide))?.k ?? k;
 }
 // 帯を、いちばん近い文字の行に寄せる（行と行の間に引いても、どの行か分かるように）
 function toLine(k, d) {

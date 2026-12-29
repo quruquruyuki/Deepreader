@@ -123,6 +123,9 @@ let flt = '', fq = ''; const inF = (b, k) => !k || (k[0] === 's' && k[1] === ':'
 const Log = log({ esc, mins, cfg, box: $('week'), cover: b => cov.get(b.id) ? `<img src="${cov.get(b.id)}" alt="">` : `<span class="nc">${esc(b.title.slice(0, 8))}</span>` });
 // 中身が前と同じなら触らない（作り直すと、絵が描き直されて画面がちらつく）
 function paint(id, h) { const e = $(id); if (e._h === h && !e.querySelector(':disabled')) return; e._h = h; e.innerHTML = h; }
+// 「音読」の欄：音声がある本と、いま作っている本。押すと、その本の音声の一覧
+let heroId = null;
+function earList() { const a = Ear.books(); paint('earL', a.length ? `<h2>音読<span>${a.length}冊</span></h2><div class="grid">${a.map(({ id, note }) => { const b = S.book(id); return `<button class="bk" data-ear="${id}">${cov.get(id) ? `<img class="cov" src="${cov.get(id)}" alt="">` : `<div class="cov none">${esc(b.title)}</div>`}<span>${esc(b.title)}</span><small>${esc(note)}</small></button>`; }).join('')}</div>` : ''); }
 async function renderShelf() {
   showNamed();
   have = new Set((await S.all('files')).map(f => f.id));
@@ -135,9 +138,9 @@ async function renderShelf() {
     const p = pace(h), pc = (h.page + 1) / h.pages * 100;
     paint('hero', `<div class="hero"><button class="bk" data-open="${h.id}" aria-label="続きを読む">${im(h)}</button><div><h3>${esc(h.title)}</h3><p class="sub">${esc(h.author || '')}</p>${h.question ? `<p class="q">${esc(h.question)}</p>` : ''}<div class="depth"><i style="width:${pc}%"></i>${(h.guide?.toc ?? []).map(t => toPdf(h, t.page)).filter(x => x).map(x => `<b style="left:${x / h.pages * 100}%"></b>`).join('')}</div><p class="sub">${Math.round(pc)}%・残り${p.left}ページ・このペースなら${md(p.eta)}に読了</p><div class="acts"><button class="primary" data-open="${h.id}">続きを読む</button><button data-info="${h.id}">詳細</button></div>${Tr.of(h.id) ? Tr.card(h.id) : ''}</div></div>`);
   } else paint('hero', '');
-  Log.draw(); Ear.show();
+  heroId = h?.id ?? null; Log.draw(); Ear.show();
   const sec = (t, a, f, n = a.length) => a.length ? `<h2>${t}<span>${n}冊</span></h2><div class="grid">${a.map(b => `<button class="bk${b.fav ? ' fav' : ''}" data-info="${b.id}">${im(b)}${b.fav ? ic('heart', 1) : ''}<span>${esc(b.title)}</span><small>${have.has(b.id) ? f(b) : 'PDFはこの端末にありません'}</small></button>`).join('')}</div>` : '';
-  paint('lists', sec('読書中', rd.slice(1), b => `${Math.round((b.page + 1) / b.pages * 100)}%`) + sec('未読', un.slice(0, 6), b => `${b.pages}ページ`, un.length) + (un.length > 6 || dn.length ? `<button class="link more" data-tab="all">本棚で全部見る（${bs.length}冊）</button>` : ''));
+  paint('lists', sec('読書中', rd.slice(1), b => `${Math.round((b.page + 1) / b.pages * 100)}%`)); earList(); paint('lists2', sec('未読', un.slice(0, 6), b => `${b.pages}ページ`, un.length) + (un.length > 6 || dn.length ? `<button class="link more" data-tab="all">本棚で全部見る（${bs.length}冊）</button>` : ''));
   // 本棚：全部の本を並べる
   const st = b => b.status || 'unread', gs = [...new Set(bs.map(b => b.genre).filter(Boolean))], ts = [...new Set(bs.flatMap(b => b.tags ?? []))], chips = [['', 'すべて'], ['s:reading', '読書中'], ['s:unread', '未読'], ['s:done', '読了'], ['fav', 'お気に入り'], ['bm', 'しおりあり'], ...gs.map(g => ['g:' + g, g]), ...ts.map(t => ['t:' + t, '#' + t])].map(([k, l]) => [k, l, bs.filter(b => inF(b, k)).length]).filter(([k, , n]) => !k || n);
   if (!chips.some(([k]) => k === flt)) flt = '';
@@ -153,7 +156,7 @@ async function renderShelf() {
   paint('all', `<div class="shelf ${size}">${cells || `<p class="sub">${wide ? '合う本がありません。' : fol ? 'まだ空です。「この棚に本を入れる」で選べます。' : bs.length ? '本は全部フォルダに入っています。' : '「本を追加」からPDFを入れると、ここに並びます。'}</p>`}</div>`);
   const fo = fs.find(f => f.id === fol); $('fHead').hidden = !fo || wide; if (fo) paint('fHead', `<button data-up>‹ 本棚</button><b>${esc(fo.name)}</b><button data-fadd>この棚に本を入れる</button><button data-fren>名前を変える</button><button data-fdel>フォルダをなくす</button>`);
   $('mkF').hidden = !!fol; $('edB').textContent = sel ? 'やめる' : '選ぶ'; $('pick').hidden = !sel; if (sel) $('pick').innerHTML = `<b>${sel.size}冊</b><button data-psel>${a.length && a.every(b => sel.has(b.id)) ? '全部外す' : '全部選ぶ'}</button><span class="sp"></span>${into ? `<button class="primary" data-pin ${sel.size ? '' : 'disabled'}>「${esc(fs.find(f => f.id === into)?.name ?? '')}」に入れる</button>` : `${[...sel].some(id => inn(S.book(id) ?? {})) ? '<button data-pout>フォルダから出す</button>' : ''}<button class="primary" data-pmove ${sel.size ? '' : 'disabled'}>フォルダに入れる</button>`}`;
-  const all = cfg.get('tab', 'home') === 'all'; for (const k of ['hero', 'earW', 'week', 'lists']) $(k).hidden = all; $('all').hidden = !all; $('shelf').classList.toggle('wood', all); tint(); if (!all) { $('fHead').hidden = true; $('pick').hidden = true; } $('filt').hidden = !all || !bs.length; for (const x of $('tab').children) x.setAttribute('aria-selected', (x.dataset.tab === 'all') === all);
+  const all = cfg.get('tab', 'home') === 'all'; for (const k of ['hero', 'earW', 'week', 'lists', 'earL', 'lists2']) $(k).hidden = all; $('all').hidden = !all; $('shelf').classList.toggle('wood', all); tint(); if (!all) { $('fHead').hidden = true; $('pick').hidden = true; } $('filt').hidden = !all || !bs.length; for (const x of $('tab').children) x.setAttribute('aria-selected', (x.dataset.tab === 'all') === all);
   heal(bs);
 }
 // 表紙がない本は、1ページ目から作る
@@ -166,6 +169,7 @@ async function heal(bs) {
 $('shelf').addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) return;
   const D = t.dataset; if (D.fol || D.sel || ['up', 'fadd', 'fren', 'fdel', 'psel', 'pin', 'pout', 'pmove'].some(k => k in D)) return shelfAct(D);
+  if (t.dataset.ear) return void Ear.open(t.dataset.ear);
   if (t.dataset.tab) { sel = into = null; if (t.dataset.tab === 'all') fol = null; cfg.set('tab', t.dataset.tab); scrollTo(0, 0); renderShelf(); } else if (t.dataset.z) { cfg.set('size', t.dataset.z); renderShelf(); } else if ('f' in t.dataset) { flt = t.dataset.f; renderShelf(); } else if (t.dataset.open) openBook(t.dataset.open); else if (t.dataset.info) bookInfo(t.dataset.info); else if ('add' in t.dataset) $('file').click(); else if ('nas' in t.dataset) nasHelp(); else if ('hide' in t.dataset) $('imp').hidden = true;
 });
 // 表紙を長押しすると、本の情報
@@ -238,7 +242,7 @@ const rd = new Reader($('stage'), {
     $('rRange').value = a; pos(a, z); M.bmBtn(); M.bar(); M.dyn(); Ear.turned(a, z);
     if (rdy && blockSec >= blockMin() * 60 && z > from && !Ear.playing()) breakCard();
   },
-  onTap: () => barId ? barOff() : ui(), onEnd: () => finishCard(), onStroke: addStroke, onMark: id => markBar(id, '', true),
+  onTap: () => barId ? barOff() : ui(), onEnd: () => finishCard(), onStroke: addStroke, lines: i => linesOf(i), onMark: id => markBar(id, '', true),
   onHold: (h, e) => M.hold(h, e), onDouble: p => M.onDouble(p), onUp: () => M.onUp(), onThree: d => M.goBook(d), onDraw: () => M.dyn(),
 });
 rd.marks = i => cur ? S.marks(cur.id).filter(m => m.page === i) : [];
@@ -393,12 +397,14 @@ function guideDlg(auto) {
 }
 
 // ── 線 ──
-let lastMark;
+let lastMark, linesC = { k: '', L: null };
+// そのページの文字の場所（読み取りずみのときだけ）。線を引き始めたときと引き終わりで使う
+async function linesOf(i) { const k = cur?.id + ':' + i; if (linesC.k === k && linesC.L) return linesC.L; const L = await M.peek(i).then(p => p?.lines ?? p?.boxes).catch(() => null); if (L?.length) linesC = { k, L }; return L; }
 async function addStroke(page, k) {
   lastAct = Date.now(); const P = pdf, bk = cur.id;
   // コピーは指を離した瞬間に始めないとiPadに断られるので、文字は後から渡す
   let give; const text = new Promise(ok => { give = ok; }); if (rs().copy) clip(text);
-  const L = await M.peek(page).then(p => p?.lines ?? p?.boxes).catch(() => null); let g = pick(L, k); if (g) k = g.k;
+  const L = await linesOf(page); let g = pick(L, k); if (g) k = g.k;
   const mine = () => S.marks(bk).filter(m => m.page === page && m.strokes?.length), hit = g && mine().find(m => m.strokes.some(q => touch(q, k) === 2)), near = lastMark && Date.now() - lastMark.t < 4000 && mine().find(m => m.id === lastMark.id && !m.memo && (g ? m.strokes.some(q => touch(q, k)) : !m.text)); let m = hit || near, st = [k];
   if (hit) { st = hit.strokes.filter(q => touch(q, k) !== 2); let u = k; for (const q of hit.strokes) if (touch(q, k) === 2) u = unite(u, q); st.push(pick(L, u)?.k ?? u); } else if (near) st = [...near.strokes, k];
   const V = k.o === 'v'; if (g) st.sort((a, b) => V ? (Math.abs(a.x - b.x) > a.w * .5 ? b.x - a.x : a.y - b.y) : (Math.abs(a.y - b.y) > a.h * .5 ? a.y - b.y : a.x - b.x));
@@ -517,7 +523,7 @@ setInterval(() => { if (cur && rdy && !document.hidden) { Ah.all(); Tr.all(); } 
 const Tr = trailer({ $, esc, api, sync, toast, shut, rd, ready: () => cfg.get('in', 0), cur: () => rdy ? cur : null, pdf: () => pdf, busy: () => !!cur || importing || document.hidden, note: s => shelfNote(s), halt: () => importing || document.hidden, rest: () => rs().rest !== false, cover: id => cov.get(id), label: (id, i) => label(S.book(id), i), noteDlg: id => noteDlg(id),
   dark: v => { tint(); if (v) lastAct = Date.now(); }, changed: () => { if (!$('shelf').hidden && !Tr.on()) renderShelf(); }, renew: id => { if (cur?.id === id) { cur = S.book(id); head(); } },
   read: async id => { if (cur?.id !== id) { if (S.book(id).status === 'done') await S.save('book', id, { status: 'reading', page: 0 }); await openBook(id); } }, toc: async id => { if (cur?.id !== id) await openBook(id); if (cur?.id === id) guideDlg(); }, go: async (id, p) => { if (cur?.id !== id) await openBook(id, true); if (cur?.id === id) jump(p); } });
-const Ear = ear({ Ah: () => Ah, $, esc, toast, dlg, shut, cfg, api, mins, ic, sb, SB, spend, sync, rd, book: () => cur, pdf: () => pdf, cover: id => cov.get(id), toc: () => M.toc(), need: (i, f) => M.need(i, f), peek: i => M.peek(i), ui: v => ui(v), reading: () => !$('reader').hidden && rdy, touch: () => { lastAct = Date.now(); } });
+const Ear = ear({ hero: () => heroId, earList: () => earList(), info: id => { shut(); bookInfo(id); }, Ah: () => Ah, $, esc, toast, dlg, shut, cfg, api, mins, ic, sb, SB, spend, sync, rd, book: () => cur, pdf: () => pdf, cover: id => cov.get(id), toc: () => M.toc(), need: (i, f) => M.need(i, f), peek: i => M.peek(i), ui: v => ui(v), reading: () => !$('reader').hidden && rdy, touch: () => { lastAct = Date.now(); } });
 $('rRead').onclick = () => Ear.read();
 $('rEar').onclick = () => Ear.makeDlg();
 
