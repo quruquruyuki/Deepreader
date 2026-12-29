@@ -12,7 +12,10 @@ export const of = b => { const r = S.items.get(key(b)); return r && !r.data.dele
 export function trailer(C) {
   const { $, esc, api, toast } = C, box = $('trail');
   let act = false, now = null, view = null;   // now：いま進めている本 {id, p, say}
-  const save = (id, p) => S.save('trailer', key(id), p), fresh = () => { if (view?.wait) draw(); C.changed?.(); };
+  const save = (id, p) => S.save('trailer', key(id), p), fresh = () => { if (view?.wait) draw(); let same = true; for (const w of document.querySelectorAll('[data-trb]')) if (w.dataset.s !== mode(w.dataset.trb)) same = false; if (same && document.querySelector('[data-trb]')) return void tick(); C.changed?.(); };
+  // 進み具合が変わっただけのときは、文字だけを書きかえる（ホームを作り直すと画面がピクッと動くため）
+  const mode = id => { const v = of(id); return !v ? '' : v.pre ? (S.book(id)?.status === 'done' ? 'post' : 'pre') : v.err ? 'err' : v.on ? v.fast ? 'fast' : 'slow' : 'off'; }, said = new Map();
+  async function tick() { for (const w of document.querySelectorAll('[data-trb]')) { const id = w.dataset.trb, e = w.querySelector('[data-trs]'); if (!S.book(id)) { w.remove(); continue; } if (w.dataset.s !== mode(id)) { w.outerHTML = card(id); continue; } if (!e) continue; const t = await say(id); if (t) { said.set(id, t); if (e.isConnected && e.textContent !== t) e.textContent = t; } } }
 
   // ── 作る ──
   const slow = id => { const v = of(id); return v?.on && !v.fast; };   // 途中で「はやく作る」に切り替えたら、文字の読み取りはやめる
@@ -90,13 +93,14 @@ export function trailer(C) {
   const cost = (b, from, k = .05) => `約${Math.round((b.pages - from) * k + 5)}円`;   // 画像で見せるときの目安。文字が入っている本はこれより安い
   // 案内や本の情報に置くひとかたまり
   function card(id) {
+    if (!S.book(id)) return '';
     const v = of(id), b = S.book(id), post = v?.pre && b.status === 'done';
-    const inner = v?.pre ? `<div class="acts"><button class="primary grow" data-tr="pre">予告編を見る</button>${post ? `<button class="grow" data-tr="post">答え合わせ</button>` : ''}</div>` : v?.on || v?.err ? `<p class="sub" data-trs>用意しています…</p><div class="acts">${v.err ? '<button data-tr="go">もう一度やってみる</button>' : ''}${!v.fast ? `<button class="primary" data-tr="quick">はやく作る（数分・${cost(b, v.next)}）</button>` : ''}<button data-tr="no">やめる</button></div>` : `<p class="sub">AIが本を最後まで読んで、読む前に見る5枚を作ります。読み終えると、答え合わせの5枚ができます。待っている間も本は読めます。</p><div class="acts"><button data-tr="quick">はやく作る（数分・${cost(b, 0)}）</button><button data-tr="slow">ゆっくり作る（${cost(b, 0, .02)}）</button></div><p class="sub">ゆっくりのほうは、iPadの中で文字を読むので、厚い本だと1時間以上かかります。</p>`;
-    if (v && !v.pre) setTimeout(async () => { const t = await say(id); for (const e of document.querySelectorAll('[data-trs]')) if (e.closest('[data-trb]')?.dataset.trb === id) e.textContent = t; }, 60);
-    return `<div class="trb" data-trb="${id}"><b>予告編</b>${inner}</div>`;
+    const inner = v?.pre ? `<div class="acts"><button class="primary grow" data-tr="pre">予告編を見る</button>${post ? `<button class="grow" data-tr="post">答え合わせ</button>` : ''}</div>` : v?.on || v?.err ? `<p class="sub" data-trs>${esc(v.err ? `止まりました：${v.err}` : said.get(id) ?? '用意しています…')}</p><div class="acts">${v.err ? '<button data-tr="go">もう一度やってみる</button>' : ''}${!v.fast ? `<button class="primary" data-tr="quick">はやく作る（数分・${cost(b, v.next)}）</button>` : ''}<button data-tr="no">やめる</button></div>` : `<p class="sub">AIが本を最後まで読んで、読む前に見る5枚を作ります。読み終えると、答え合わせの5枚ができます。待っている間も本は読めます。</p><div class="acts"><button data-tr="quick">はやく作る（数分・${cost(b, 0)}）</button><button data-tr="slow">ゆっくり作る（${cost(b, 0, .02)}）</button></div><p class="sub">ゆっくりのほうは、iPadの中で文字を読むので、厚い本だと1時間以上かかります。</p>`;
+    if (v && !v.pre) setTimeout(tick, 0);
+    return `<div class="trb" data-trb="${id}" data-s="${mode(id)}"><b>予告編</b>${inner}</div>`;
   }
   document.addEventListener('click', async e => { const t = e.target.closest('[data-tr]'); if (!t) return; const w = t.closest('[data-trb]'), id = w.dataset.trb, k = t.dataset.tr; if (k === 'pre' || k === 'post') { C.shut(); return open(id, k); } t.disabled = true; if (k !== 'no') { await start(id, k === 'quick' ? true : k === 'slow' ? false : undefined); toast('用意を始めました。できたら知らせます'); } else await stop(id); if (w.isConnected) w.outerHTML = card(id); });
-  setInterval(async () => { for (const w of document.querySelectorAll('[data-trb]')) { const id = w.dataset.trb, e = w.querySelector('[data-trs]'); if (!e || document.hidden) continue; const v = of(id); if (v?.pre || v?.err && !w.querySelector('[data-tr=go]')) w.outerHTML = card(id); else e.textContent = await say(id) || e.textContent; } }, 3000);
+  setInterval(() => { if (!document.hidden) tick(); }, 3000);
 
   // ── 見る ──
   // 大きな字は、言葉の途中で行が変わらないように、文節らしい所にだけ切れ目を入れる

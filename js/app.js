@@ -20,8 +20,9 @@ const show = id => { for (const s of ['login', 'shelf', 'reader']) $(s).hidden =
 // 画面の上の端の色を、今の画面に合わせる
 // 画面のいちばん上（時計のある所）の色。本棚は木の色、読む画面はシステムに合わせて昼は白・夜は黒
 const night = matchMedia('(prefers-color-scheme: dark)');
-// iOS 26からは、いちばん上に固定された部品の色が時計の所の色になる。しかも部品が増えたときしか見直さないので、色を変えるたびに作り直す（目には見えない）
-function edge(c) { document.getElementById('edge')?.remove(); const d = document.createElement('div'); d.id = 'edge'; d.setAttribute('aria-hidden', 'true'); d.style.backgroundColor = c; document.body.append(d); }
+// iOS 26からは、いちばん上に固定された部品の色が時計の所の色になる。しかも部品が増えたときしか見直さないので、色を変えるたびに作り直す。
+// 透明だとiPadが上にぼかしをかけて色が浮くので、本棚などでは本当に塗る。読む画面では本に重ならないように透明のまま
+function edge(c) { document.getElementById('edge')?.remove(); const d = document.createElement('div'); d.id = 'edge'; d.setAttribute('aria-hidden', 'true'); d.style.backgroundColor = c; if ($('reader').hidden || !$('trail').hidden) d.className = 'solid'; document.body.append(d); }
 let tintT; function tint() {
   const c = !$('trail').hidden ? ($('trail').className === 'pre' ? '#12161c' : '#f6f1e6') : !$('shelf').hidden ? ($('shelf').classList.contains('wood') ? '#3d2110' : '#ffffff') : !$('reader').hidden && night.matches ? '#000000' : '#ffffff', put = () => { document.documentElement.style.background = document.body.style.background = c; const o = document.querySelector('meta[name=theme-color]'), m = o.cloneNode(); m.content = c; o.replaceWith(m); edge(c); };   // 入れ直さないと、iPhoneが前の画面の色を残すことがある
   put(); clearTimeout(tintT); tintT = setTimeout(put, 350);
@@ -117,6 +118,8 @@ const cov = new Map(), noCov = new Set(); let have = new Set();
 async function coverOf(id) { if (!cov.has(id)) cov.set(id, await S.get('blobs', 'c:' + id)); return cov.get(id); }
 let flt = '', fq = ''; const inF = (b, k) => !k || (k[0] === 's' && k[1] === ':') ? !k || (b.status || 'unread') === k.slice(2) : (k === 'fav' ? b.fav : k === 'bm' ? b.bm?.length : k[0] === 'g' ? b.genre === k.slice(2) : (b.tags ?? []).includes(k.slice(2)));
 const Log = log({ esc, mins, cfg, box: $('week'), cover: b => cov.get(b.id) ? `<img src="${cov.get(b.id)}" alt="">` : `<span class="nc">${esc(b.title.slice(0, 8))}</span>` });
+// 中身が前と同じなら触らない（作り直すと、絵が描き直されて画面がちらつく）
+function paint(id, h) { const e = $(id); if (e._h === h && !e.querySelector(':disabled')) return; e._h = h; e.innerHTML = h; }
 async function renderShelf() {
   showNamed();
   have = new Set((await S.all('files')).map(f => f.id));
@@ -124,18 +127,18 @@ async function renderShelf() {
   const im = b => cov.get(b.id) ? `<img class="cov" src="${cov.get(b.id)}" alt="">` : `<div class="cov none">${esc(b.title)}</div>`;
   const rd = bs.filter(b => b.status === 'reading').sort((a, b) => (b.last || 0) - (a.last || 0)), un = bs.filter(b => !b.status || b.status === 'unread').sort((a, b) => b.added - a.added), dn = bs.filter(b => b.status === 'done').sort((a, b) => b.finished - a.finished);
   const h = rd[0];
-  if (!bs.length) $('hero').innerHTML = `<div class="empty"><h3>最初の1冊を入れましょう</h3><p class="sub">自炊したPDFを選ぶと、AIが目次を読んで「この本で答えを探す問い」を出します。</p><ol><li>「本を追加」を押す</li><li>「ファイル」アプリの画面で、NASかiPadのフォルダを開く</li><li>PDFを選ぶ（何冊でも一度に選べます）</li></ol><div class="acts"><button class="primary" data-add>本を追加</button><button class="link" data-nas>NASのつなぎ方</button></div></div>`;
+  if (!bs.length) paint('hero', `<div class="empty"><h3>最初の1冊を入れましょう</h3><p class="sub">自炊したPDFを選ぶと、AIが目次を読んで「この本で答えを探す問い」を出します。</p><ol><li>「本を追加」を押す</li><li>「ファイル」アプリの画面で、NASかiPadのフォルダを開く</li><li>PDFを選ぶ（何冊でも一度に選べます）</li></ol><div class="acts"><button class="primary" data-add>本を追加</button><button class="link" data-nas>NASのつなぎ方</button></div></div>`);
   else if (h) {
     const p = pace(h), pc = (h.page + 1) / h.pages * 100;
-    $('hero').innerHTML = `<div class="hero"><button class="bk" data-open="${h.id}" aria-label="続きを読む">${im(h)}</button><div><h3>${esc(h.title)}</h3><p class="sub">${esc(h.author || '')}</p>${h.question ? `<p class="q">${esc(h.question)}</p>` : ''}<div class="depth"><i style="width:${pc}%"></i>${(h.guide?.toc ?? []).map(t => toPdf(h, t.page)).filter(x => x).map(x => `<b style="left:${x / h.pages * 100}%"></b>`).join('')}</div><p class="sub">${Math.round(pc)}%・残り${p.left}ページ・このペースなら${md(p.eta)}に読了</p><div class="acts"><button class="primary" data-open="${h.id}">続きを読む</button><button data-info="${h.id}">詳細</button></div>${Tr.of(h.id) ? Tr.card(h.id) : ''}</div></div>`;
-  } else $('hero').innerHTML = '';
+    paint('hero', `<div class="hero"><button class="bk" data-open="${h.id}" aria-label="続きを読む">${im(h)}</button><div><h3>${esc(h.title)}</h3><p class="sub">${esc(h.author || '')}</p>${h.question ? `<p class="q">${esc(h.question)}</p>` : ''}<div class="depth"><i style="width:${pc}%"></i>${(h.guide?.toc ?? []).map(t => toPdf(h, t.page)).filter(x => x).map(x => `<b style="left:${x / h.pages * 100}%"></b>`).join('')}</div><p class="sub">${Math.round(pc)}%・残り${p.left}ページ・このペースなら${md(p.eta)}に読了</p><div class="acts"><button class="primary" data-open="${h.id}">続きを読む</button><button data-info="${h.id}">詳細</button></div>${Tr.of(h.id) ? Tr.card(h.id) : ''}</div></div>`);
+  } else paint('hero', '');
   Log.draw(); Ear.show();
   const sec = (t, a, f, n = a.length) => a.length ? `<h2>${t}<span>${n}冊</span></h2><div class="grid">${a.map(b => `<button class="bk${b.fav ? ' fav' : ''}" data-info="${b.id}">${im(b)}${b.fav ? ic('heart', 1) : ''}<span>${esc(b.title)}</span><small>${have.has(b.id) ? f(b) : 'PDFはこの端末にありません'}</small></button>`).join('')}</div>` : '';
-  $('lists').innerHTML = sec('読書中', rd.slice(1), b => `${Math.round((b.page + 1) / b.pages * 100)}%`) + sec('未読', un.slice(0, 6), b => `${b.pages}ページ`, un.length) + (un.length > 6 || dn.length ? `<button class="link more" data-tab="all">本棚で全部見る（${bs.length}冊）</button>` : '');
+  paint('lists', sec('読書中', rd.slice(1), b => `${Math.round((b.page + 1) / b.pages * 100)}%`) + sec('未読', un.slice(0, 6), b => `${b.pages}ページ`, un.length) + (un.length > 6 || dn.length ? `<button class="link more" data-tab="all">本棚で全部見る（${bs.length}冊）</button>` : ''));
   // 本棚：全部の本を並べる
   const st = b => b.status || 'unread', gs = [...new Set(bs.map(b => b.genre).filter(Boolean))], ts = [...new Set(bs.flatMap(b => b.tags ?? []))], chips = [['', 'すべて'], ['s:reading', '読書中'], ['s:unread', '未読'], ['s:done', '読了'], ['fav', 'お気に入り'], ['bm', 'しおりあり'], ...gs.map(g => ['g:' + g, g]), ...ts.map(t => ['t:' + t, '#' + t])].map(([k, l]) => [k, l, bs.filter(b => inF(b, k)).length]).filter(([k, , n]) => !k || n);
   if (!chips.some(([k]) => k === flt)) flt = '';
-  $('chips').innerHTML = chips.map(([k, l, n]) => `<button data-f="${esc(k)}" class="${k === flt ? 'on' : ''}">${esc(l)} <small>${n}</small></button>`).join('');
+  paint('chips', chips.map(([k, l, n]) => `<button data-f="${esc(k)}" class="${k === flt ? 'on' : ''}">${esc(l)} <small>${n}</small></button>`).join(''));
   const by = cfg.get('sort', 'last'), size = cfg.get('size', 'm'), nm = b => b.yomi || b.title, ja = (x, y) => x.localeCompare(y, 'ja', { numeric: true }), cmp = { last: (a, b) => (b.last || 0) - (a.last || 0) || b.added - a.added, added: (a, b) => b.added - a.added, title: (a, b) => ja(nm(a), nm(b)), author: (a, b) => !a.author - !b.author || ja(a.author || '', b.author || '') || ja(nm(a), nm(b)) }[by];
   const fs = S.folders(), fid = new Set(fs.map(f => f.id)), inn = b => fid.has(b.folder) ? b.folder : null, wide = !!(flt || fq); if (fol && !fid.has(fol)) fol = null;
   // 絞りこみ・検索のときはフォルダの中もまとめて出す
@@ -144,8 +147,8 @@ async function renderShelf() {
   const one = b => { const h = have.has(b.id), rdy = h && st(b) !== 'done'; return `<div class="sb${h ? '' : ' off'}${sel?.has(b.id) ? ' pk' : ''}"><button class="bk" ${sel ? `data-sel="${b.id}" aria-pressed="${sel.has(b.id)}"` : `${rdy ? 'data-open' : 'data-info'}="${b.id}"`} aria-label="${esc(b.title)}${sel ? 'を選ぶ' : rdy ? 'を読む' : 'を見る'}"><i class="cv"><span class="w">${im(b)}${b.fav ? ic('heart', 1) : ''}${st(b) === 'done' ? '<em>読了</em>' : ''}${sel ? '<s></s>' : ''}</span></i></button><button class="cap" ${sel ? 'data-sel' : 'data-info'}="${b.id}" data-id="${b.id}" aria-label="${esc(b.title)}の情報">${esc(b.title)}</button></div>`; };
   const box = f => { const c = bs.filter(b => b.folder === f.id).sort(cmp); return `<div class="sb fo"><button class="bk" data-fol="${f.id}" aria-label="フォルダ ${esc(f.name)}を開く"><i class="cv"><span class="w bx">${c.slice(0, 4).map(b => `<i>${im(b)}</i>`).join('') || '<small>空</small>'}</span></i></button><button class="cap" data-fol="${f.id}">${esc(f.name)}（${c.length}）</button></div>`; };
   const cells = (fol || wide || sel ? '' : fs.map(box).join('')) + a.map(one).join('');
-  $('all').innerHTML = `<div class="shelf ${size}">${cells || `<p class="sub">${wide ? '合う本がありません。' : fol ? 'まだ空です。「この棚に本を入れる」で選べます。' : bs.length ? '本は全部フォルダに入っています。' : '「本を追加」からPDFを入れると、ここに並びます。'}</p>`}</div>`;
-  const fo = fs.find(f => f.id === fol); $('fHead').hidden = !fo || wide; if (fo) $('fHead').innerHTML = `<button data-up>‹ 本棚</button><b>${esc(fo.name)}</b><button data-fadd>この棚に本を入れる</button><button data-fren>名前を変える</button><button data-fdel>フォルダをなくす</button>`;
+  paint('all', `<div class="shelf ${size}">${cells || `<p class="sub">${wide ? '合う本がありません。' : fol ? 'まだ空です。「この棚に本を入れる」で選べます。' : bs.length ? '本は全部フォルダに入っています。' : '「本を追加」からPDFを入れると、ここに並びます。'}</p>`}</div>`);
+  const fo = fs.find(f => f.id === fol); $('fHead').hidden = !fo || wide; if (fo) paint('fHead', `<button data-up>‹ 本棚</button><b>${esc(fo.name)}</b><button data-fadd>この棚に本を入れる</button><button data-fren>名前を変える</button><button data-fdel>フォルダをなくす</button>`);
   $('mkF').hidden = !!fol; $('edB').textContent = sel ? 'やめる' : '選ぶ'; $('pick').hidden = !sel; if (sel) $('pick').innerHTML = `<b>${sel.size}冊</b><button data-psel>${a.length && a.every(b => sel.has(b.id)) ? '全部外す' : '全部選ぶ'}</button><span class="sp"></span>${into ? `<button class="primary" data-pin ${sel.size ? '' : 'disabled'}>「${esc(fs.find(f => f.id === into)?.name ?? '')}」に入れる</button>` : `${[...sel].some(id => inn(S.book(id) ?? {})) ? '<button data-pout>フォルダから出す</button>' : ''}<button class="primary" data-pmove ${sel.size ? '' : 'disabled'}>フォルダに入れる</button>`}`;
   const all = cfg.get('tab', 'home') === 'all'; for (const k of ['hero', 'earW', 'week', 'lists']) $(k).hidden = all; $('all').hidden = !all; $('shelf').classList.toggle('wood', all); tint(); if (!all) { $('fHead').hidden = true; $('pick').hidden = true; } $('filt').hidden = !all || !bs.length; for (const x of $('tab').children) x.setAttribute('aria-selected', (x.dataset.tab === 'all') === all);
   heal(bs);

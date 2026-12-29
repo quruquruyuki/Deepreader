@@ -21,7 +21,7 @@ export function log({ esc, mins, cfg, cover, box }) {
     const y = n.getFullYear() + off; return { a: new Date(y, 0, 1, 12).getTime(), z: new Date(y, 11, 31, 12).getTime(), t: `${y}年` };
   }
   function draw() {
-    const bs = S.books(), all = S.sessions(), m = cfg.get('per', 'm'), R = range(m), N = gap(R.a, R.z) + 1, today = noon(Date.now()); if (!bs.length) { box.innerHTML = ''; return; }
+    const bs = S.books(), all = S.sessions(), m = cfg.get('per', 'm'), R = range(m), N = gap(R.a, R.z) + 1, today = noon(Date.now()); if (!bs.length) { box.innerHTML = box._h = ''; return; }
     const by = new Map(), per = new Map(); for (const s of all) { const k = noon(s.start); if (k < R.a || k > R.z) continue; const o = by.get(k) ?? { sec: 0, b: new Map() }; o.sec += s.sec; o.b.set(s.book, (o.b.get(s.book) || 0) + s.sec); by.set(k, o); }
     for (const s of all) (per.get(s.book) ?? per.set(s.book, []).get(s.book)).push(s);
     const list = bs.map(b => ({ b, s: span(b, per.get(b.id) ?? []) })).filter(x => x.s && x.s.a <= R.z && x.s.z >= R.a).sort((x, y) => x.s.a - y.s.a || x.s.z - y.s.z), tot = [...by.values()].reduce((q, o) => q + o.sec, 0), fin = list.filter(x => x.s.done && x.s.z >= R.a && x.s.z <= R.z), avg = fin.filter(x => !x.s.only), id = new Map(bs.map(b => [b.id, b]));
@@ -38,10 +38,11 @@ export function log({ esc, mins, cfg, cover, box }) {
     }
     const pos = t => gap(R.a, t) / N * 100, wd = 100 / N, axis = m === 'y' ? Array.from({ length: 12 }, (_, i) => [pos(new Date(yr(R.a), i, 1, 12)), i + 1]) : m === 'm' ? [1, 5, 10, 15, 20, 25, 30].filter(d => d <= N).map(d => [(d - 1) * wd, d]) : Array.from({ length: 7 }, (_, i) => [i * wd, new Date(add(R.a, i)).getDate()]);
     const line = ({ b, s }) => { const a = Math.max(s.a, R.a), z = Math.min(s.z, R.z); return `<span class="ln">${axis.map(([x]) => `<q style="left:${x}%"></q>`).join('')}<i style="left:${pos(a)}%;width:${(gap(a, z) + 1) * wd}%" class="${s.a < R.a ? 'l' : ''}${s.z > R.z ? ' r' : ''}"></i>${[...s.on.keys()].filter(t => t >= R.a && t <= R.z).map(t => `<b style="left:${pos(t)}%;width:${m === 'y' ? `max(${wd}%,2px)` : wd + '%'}"></b>`).join('')}${s.done && s.z >= R.a && s.z <= R.z ? `<u style="left:${Math.min(97, pos(s.z) + wd / 2)}%"></u>` : ''}</span>`; };
-    box.innerHTML = `<div class="pr0"><h2>読んだ記録</h2><div class="seg">${[['w', '週'], ['m', '月'], ['y', '年']].map(([k, l]) => `<button data-per="${k}" class="${k === m ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    const h = `<div class="pr0"><h2>読んだ記録</h2><div class="seg">${[['w', '週'], ['m', '月'], ['y', '年']].map(([k, l]) => `<button data-per="${k}" class="${k === m ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       <div class="pr1"><button data-off="-1" aria-label="前へ">‹</button><b>${R.t}</b><button data-off="1" aria-label="次へ" ${off >= 0 ? 'disabled' : ''}>›</button></div>
       <p class="sub sm">${tot || fin.length ? [`読了 ${fin.length}冊`, `合計 ${mins(tot)}`, `読んだ日 ${by.size}日`, avg.length ? `1冊にかけた日数 平均${Math.round(avg.reduce((q, x) => q + x.s.n, 0) / avg.length)}日` : ''].filter(Boolean).join('　') : 'この期間の記録はありません。'}</p>${top}
       ${list.length ? `<h3 class="bh">本ごと<span>${list.length}冊</span></h3><div class="lg"><div class="ax">${axis.map(([x, l]) => `<span style="left:${x}%">${l}${m === 'y' ? '月' : ''}</span>`).join('')}</div>${list.map(x => `<button class="lr" data-info="${x.b.id}"><span class="lc">${thumb(x.b)}</span><span class="lt"><strong>${esc(x.b.title)}</strong>${line(x)}<small>${say(x.b, x.s)}</small></span></button>`).join('')}</div><p class="sub key"><i class="k1"></i>読んだ日　<i class="k2"></i>読み始めから終わりまで　<i class="k3"></i>読了</p>` : ''}`;
+    if (box._h !== h) { box._h = h; box.innerHTML = h; }
   }
   box.addEventListener('click', e => {
     const d = e.target.closest('button')?.dataset; if (!d) return;

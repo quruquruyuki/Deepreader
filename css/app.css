@@ -5,6 +5,7 @@
 :root { --sat:env(safe-area-inset-top); } @media (display-mode:standalone) and (min-width:700px) and (min-height:600px) { :root { --sat:max(env(safe-area-inset-top),16px); } }
 html:has(#shelf.wood:not([hidden])), html:has(#shelf.wood:not([hidden])) body { background:#3d2110; }
 #edge { animation:none !important; transition:none !important; transform:none !important; translate:none !important; opacity:1 !important; margin:0 !important; position:fixed; top:0; left:0; right:0; height:12px; z-index:2147483647; pointer-events:none; -webkit-background-clip:text; background-clip:text; }
+#edge.solid { -webkit-background-clip:border-box; background-clip:border-box; } @media (display-mode:standalone) and (min-width:700px) and (min-height:600px) { #edge.solid { height:32px; } }
 html, body { margin:0; touch-action:manipulation; overscroll-behavior:none; }
 body { font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans CJK JP",sans-serif; color:var(--fg); background:var(--bg); font-size:16px; line-height:1.7; }
 button { -webkit-appearance:none; appearance:none; font:inherit; font-size:15px; color:inherit; background:#fff; border:1px solid var(--line); border-radius:8px; padding:8px 14px; min-height:40px; white-space:nowrap; }
@@ -25,7 +26,7 @@ label > input, label > textarea, label > select { margin-top:4px; color:var(--fg
 #login { min-height:100dvh; display:grid; place-items:center; padding:24px; }
 #login form { width:min(400px,100%); } #login h1 { margin:0; font-size:26px; } #login .primary { width:100%; margin-top:20px; }
 
-#shelf header { position:sticky; top:0; z-index:3; display:flex; gap:8px; align-items:center; background:rgba(255,255,255,.96); border-bottom:1px solid var(--line); padding:calc(var(--sat) + 10px) 20px 10px; }
+#shelf header { position:sticky; top:0; z-index:3; display:flex; gap:8px; align-items:center; background:#fff; border-bottom:1px solid var(--line); padding:calc(var(--sat) + 14px) 20px 10px; }
 #shelf h1 { font-size:18px; margin:0; flex:1; }
 #shelf main { max-width:920px; margin:0 auto; padding:24px 20px calc(env(safe-area-inset-bottom) + 48px); }
 #shelf h2 { font-size:16px; margin:36px 0 12px; }
@@ -201,7 +202,7 @@ ol.tl li { counter-increment:t; padding-left:44px; position:relative; } ol.tl li
 #trail .tpp { min-height:34px; padding:2px 10px; margin-left:8px; font-size:13px; color:var(--ta); vertical-align:middle; font-family:inherit; } .tm { font-size:17px; line-height:1.8; border-left:4px solid var(--mark); padding-left:14px; }
 #trail footer { display:flex; align-items:center; gap:14px; padding:10px 20px calc(env(safe-area-inset-bottom) + 14px); } #trail footer button { min-width:76px; min-height:46px; } #trail footer button:disabled { visibility:hidden; } #trC { color:var(--ts); font-size:14px; font-variant-numeric:tabular-nums; } .td { flex:1; display:flex; gap:6px; } .td i { flex:1; height:3px; border-radius:2px; background:var(--tl); } #trail .td i.in { background:var(--ta); }
 .tg { margin:auto; padding:24px; max-width:520px; font-size:18px; line-height:1.9; } .tk { height:3px; background:var(--tl); border-radius:2px; overflow:hidden; margin-top:20px; } .tk i { display:block; width:35%; height:100%; background:var(--ta); animation:tk 1.6s ease-in-out infinite alternate; } @keyframes tk { from { transform:translateX(0); } to { transform:translateX(186%); } } @media (prefers-reduced-motion:reduce) { .tk i { animation:none; } }
-.trb { border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin:18px 0; } .trb .acts { margin-top:10px; } .hero .trb { margin-bottom:0; }
+.trb { border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin:18px 0; } .trb [data-trs] { min-height:3.4em; margin:6px 0 0; font-variant-numeric:tabular-nums; } .trb .acts { margin-top:10px; } .hero .trb { margin-bottom:0; }
 
 #trail .goal > div, #trail .goal { grid-template-columns:1fr; } #trail .goal { display:grid; gap:10px; border:0; padding:0; } #trail .goal button { font-size:clamp(17px,2.6vw,21px); padding:14px 18px; min-height:56px; font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif CJK JP",serif; }
 #trail .ty p b { color:var(--tf); }
