@@ -244,6 +244,8 @@ export class Reader {
         const u = el(), W = st.clientWidth / 2, H = st.clientHeight / 2, k = z / z0; u._z = z; u._x = m.x - W - (c0.x - W - v0.x) * k; u._y = m.y - H - (c0.y - H - v0.y) * k; return this.view(u);
       }
       if (start && Math.hypot(p.x - start.x, p.y - start.y) > 9) clearTimeout(holdT);
+      // ペンで行と直角に払ったとき（横書きは、文字のない所から横に払ったとき）は、線ではなくページめくり
+      if (mode === 'draw' && live && e.pointerType === 'pen' && !live.set && Math.hypot(p.x - start.x, p.y - start.y) > 14) { live.set = true; if (this.sweep(live, p.x - start.x, p.y - start.y)) { dropLive(); mode = 'flip'; } }
       if (mode === 'draw' && live) { live.pts.push(inLeaf(live.d, e)); return live.g.replaceChildren(rect(shapeOf(live), live.d._l.s)); }
       if (this.box || mode === 'three' || mode === 'done') return;
       const dx = p.x - (start?.x ?? 0), dy = p.y - (start?.y ?? 0);
@@ -266,12 +268,12 @@ export class Reader {
       if (cancel || m === 'done') return;
       if (m === 'up') { if (dy < -90 && this.tap.up) this.cb.onUp?.(); return; }
       if (m === 'draw' && moved > 10 && l) return this.cb.onStroke(l.d._l.i, l.L ? shapeOf(l) : toLine(shapeOf(l), l.d), l.d._l.s);
-      if (moved < 10 && e.timeStamp - start.t < 600) tapped({ clientX: start.e.clientX, clientY: start.e.clientY, t1: e.timeStamp }, p);
+      if (moved < 10 && e.timeStamp - start.t < 600) tapped({ clientX: start.e.clientX, clientY: start.e.clientY, t1: e.timeStamp, pen: e.pointerType === 'pen' }, p);
     };
     const tapped = (e, p) => {
       const h = at(e);
       if (h) for (const m of this.marks(h.d._l.i)) if (m.strokes.some(k => h.x > k.x - .008 && h.x < k.x + k.w + .008 && h.y > k.y - .006 && h.y < k.y + k.h + .006)) return this.cb.onMark(m.id);
-      const f = p.x / st.clientWidth, edge = !this.drawing && (f < .3 || f > .7);
+      const f = p.x / st.clientWidth, edge = (!this.drawing || e.pen) && (f < .3 || f > .7);
       if (edge && this.tap.edge !== 'none') { if (this.tap.edge === 'menu') return this.cb.onTap(); return this.step(this.tap.edge === 'next' ? 1 : (f < .3) === this.rtl ? 1 : -1); }
       // 真ん中：2回続けて押したら拡大、1回ならメニュー
       if (!this.tap.dbl) return this.cb.onTap();
@@ -283,6 +285,12 @@ export class Reader {
     st.addEventListener('touchend', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
     // 連続スクロール中でも、ペンと「指で線を引く」はスクロールさせない
     st.addEventListener('touchstart', e => { if (this.box && (this.drawing || e.touches.length > 1 || [...e.changedTouches].some(t => t.touchType === 'stylus')) && e.cancelable) e.preventDefault(); }, { passive: false });
+  }
+  sweep(l, dx, dy) {
+    if (this.box || this.zoom > 1.02 || (this.axis === 'x' ? Math.abs(dx) < Math.abs(dy) * 2 : Math.abs(dy) < Math.abs(dx) * 2)) return false;
+    const a = l.pts[0], s = l.d._l.s, u = Math.min(s.w, s.h), hx = this.axis === 'x', near = f => l.L?.filter(k => a.x > k.x - u * f / s.w && a.x < k.x + k.w + u * f / s.w && a.y > k.y - u * f / s.h && a.y < k.y + k.h + u * f / s.h) ?? [];
+    // 行と直角：めくる（向きの違う見出しなどの上から引いたときは線）。行と同じ向き：文字から離れた余白から払ったときだけめくる
+    if (l.vert === hx) return !near(.008).some(k => [...k.t].length > 1 && (k.v ?? k.h > k.w * .7) !== l.vert); return !!l.L?.length && !near(.045).length;
   }
   place0() { if (!this.box) this.place(0); }
   toggleZoom(p) { const z = this.zoom; if (z > 1.02) { if (this.box) return this.zoomTo(1); const u = this.els.get(this.ui); this.unzoom(u); u._z = 1; this.corner(u, 1); this.view(u, true); } else this.zoomTo(2, p); }

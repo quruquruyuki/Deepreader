@@ -46,3 +46,4 @@
 - 表紙：端末の中（`c:本`）が元の大きさ、記録の `cover`（`cv-本`、横280pxのJPEG）がクラウドの小さい控え。`coverOf` / `setCover` / `sendCovers`
 - 記録に新しい種類（kind）を足すときは、先にDBの `dp_items_kind_check` に足す。足りないと、その端末の同期が全部止まる
 - Book Listに登録：`js/booklist.js`。項目の選択肢とThoughtsの質問はNotionから読む（1日1回）。読み書きはBooklipの関数 `book-clip`。書きかけは本の `note`（v:2）に残り、登録すると消える
+- ペン：行に沿えば線、行と直角に払うとページめくり（横書きは余白から払ったときだけ）、端を押してもめくる（reader.js `sweep`）。ボタンは click が来なくても app.js が代わりに押す。引いた直後は `#cpd` の小さな知らせだけ、線を押すと `#mkb`

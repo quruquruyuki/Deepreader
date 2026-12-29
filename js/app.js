@@ -430,7 +430,7 @@ async function addStroke(page, k) {
   if (hit) { st = hit.strokes.filter(q => touch(q, k) !== 2); let u = k; for (const q of hit.strokes) if (touch(q, k) === 2) u = unite(u, q); st.push(pick(L, u)?.k ?? u); } else if (near) st = [...near.strokes, k];
   const V = k.o === 'v'; if (g) st.sort((a, b) => V ? (Math.abs(a.x - b.x) > a.w * .5 ? b.x - a.x : a.y - b.y) : (Math.abs(a.y - b.y) > a.h * .5 ? a.y - b.y : a.x - b.x));
   const t = g ? glue(st.map(q => pick(L, q)?.text)) : ''; give(t); const id = m?.id ?? S.newId(); lastMark = { id, t: Date.now() };
-  await S.save('mark', id, m ? { strokes: st, ...(t ? { text: t } : {}) } : { book: bk, page, strokes: st, at: Date.now(), text: t }); rd.repaint(); markBar(id, t && rs().copy ? 'コピーしました' : ''); if (t) return;
+  await S.save('mark', id, m ? { strokes: st, ...(t ? { text: t } : {}) } : { book: bk, page, strokes: st, at: Date.now(), text: t }); rd.repaint(); if (barId) barOff(); if (t && rs().copy) copied(st.at(-1)); if (t) return;
   clearTimeout(addStroke['t' + id]);
   addStroke['t' + id] = setTimeout(async () => {
     const d = S.items.get(id)?.data; if (!d || d.deleted || d.text) return;
@@ -443,13 +443,15 @@ async function clip(t) {
   try { if (typeof t !== 'string' && window.ClipboardItem) await navigator.clipboard.write([new ClipboardItem({ 'text/plain': t.then(x => { if (!x) throw new Error('文字なし'); return new Blob([x], { type: 'text/plain' }); }) })]); else { const x = await t; if (x) await navigator.clipboard.writeText(x); else return false; } return true; } catch (e) { console.warn('copy', e); return false; }
 }
 // 線を引いたあと・線を押したときに出る帯：コピー、メモ、消す
-let barId = null, barT;
-const barOff = () => { clearTimeout(barT); barId = null; $('mkb').hidden = true; };
+let barId = null, barT, cpT;
+// 引いた直後は、本文を隠さない小さな知らせだけ（触れない・すぐ消える・引いた所と反対の隅）。コピー・メモ・消すは、線を押したときに出す
+function copied(k) { const e = $('cpd'); clearTimeout(cpT); e.classList.toggle('r', (k.x ?? 0) + (k.w ?? 0) / 2 < .5); e.hidden = false; cpT = setTimeout(() => { e.hidden = true; }, 1500); }
+const barOff = () => { clearTimeout(barT); barId = null; $('mkb').hidden = true; $('cpd').hidden = true; };
 function markBar(id, note, stay) {
   const m = S.items.get(id)?.data; if (!m || m.deleted) return barOff(); barId = id; clearTimeout(barT); const e = $('mkb'); e.hidden = false;
   e.innerHTML = `<p>${note ? `<b>${note}</b>` : ''}${m.text ? esc(m.text) : '文字を読んでいます…'}</p><button data-k="copy" ${m.text ? '' : 'disabled'}>コピー</button><button data-k="memo">メモ</button><button class="danger" data-k="del">消す</button>`; if (!stay) barT = setTimeout(barOff, 6000);
   e.onclick = async x => {
-    const k = x.target.dataset.k; if (!k) return; if (k === 'copy') { const ok = await clip(S.items.get(id).data.text); return markBar(id, ok ? 'コピーしました' : 'コピーできませんでした'); } if (k === 'memo') { barOff(); return markDlg(id); }
+    const k = x.target.dataset.k; if (!k) return; if (k === 'copy') { const ok = await clip(S.items.get(id).data.text); markBar(id, ok ? 'コピーしました' : 'コピーできませんでした'); if (ok) { clearTimeout(barT); barT = setTimeout(barOff, 1500); } return; } if (k === 'memo') { barOff(); return markDlg(id); }
     if (k === 'del') { await S.save('mark', id, { deleted: true }); if (lastMark?.id === id) lastMark = null; rd.repaint(); clearTimeout(barT); e.innerHTML = '<p>線を消しました</p><button data-k="undo">元に戻す</button>'; barT = setTimeout(barOff, 5000); } if (k === 'undo') { await S.save('mark', id, { deleted: false }); rd.repaint(); markBar(id); }
   };
 }
@@ -634,12 +636,19 @@ async function start() {
   if (cfg.get('isbnRun', 0)) { cfg.set('isbnRun', 0); setRs({ isbn: false }); setTimeout(() => toast('前回、書名を調べている途中でアプリが止まったようなので、自動で調べるのを切りました（設定で戻せます）', 1), 2500); }
 }
 for (const t of ['gesturestart', 'dblclick']) document.addEventListener(t, e => e.preventDefault());
+// ペン（Apple Pencil）で押したのに click が来なかったとき、代わりに押す。本文の上（#stage）は reader.js が受け持つ
+{ const SEL = 'button,summary,a[href],label,input[type=checkbox],input[type=radio]'; let d = null, seen = 0, fired = 0;
+  const on = (t, f) => document.addEventListener(t, f, true);
+  on('pointerdown', e => { d = null; if (e.pointerType !== 'pen' || e.button > 0 || $('stage').contains(e.target)) return; const el = e.target.closest?.(SEL) ?? (e.target.matches?.('#dlg,.popw') ? e.target : null); if (el) d = { el, x: e.clientX, y: e.clientY, t: performance.now() }; });
+  on('pointermove', e => { if (d && e.pointerType === 'pen' && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 14) d = null; }); on('pointercancel', () => { d = null; });
+  on('pointerup', e => { const k = d; d = null; if (!k || e.pointerType !== 'pen' || performance.now() - k.t > 500) return; setTimeout(() => { if (seen > k.t || !k.el.isConnected || k.el.disabled) return; fired = performance.now(); k.el.click(); }, 90); });
+  on('click', e => { if (!e.isTrusted) return; const n = performance.now(); if (n - fired < 500) { e.preventDefault(); e.stopImmediatePropagation(); return; } seen = n; }); }
 // 手前に窓や一覧が出ている間は、後ろの画面を動かさない。窓の中で送れる所（その向きに続きがある所）だけ通す
 { let x0 = 0, y0 = 0, on = null, ok = true;
   const layer = () => $('dlg').open ? $('dlg') : !$('trail').hidden ? $('trail') : document.querySelector('.popw');
   const can = (t, L, side) => { for (let e = t; e && L.contains(e); e = e.parentElement) { if (e.matches('input[type=range],textarea')) return true; const c = getComputedStyle(e), v = side ? c.overflowX : c.overflowY; if (/auto|scroll/.test(v) && (side ? e.scrollWidth - e.clientWidth : e.scrollHeight - e.clientHeight) > 1) return true; } return false; };
   document.addEventListener('touchstart', e => { on = null; ok = true; if (e.touches.length === 1) { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; } }, { passive: true, capture: true });
-  document.addEventListener('touchmove', e => { const L = layer(); if (!L || e.touches.length > 1) return; if (on === null) { const dx = Math.abs(e.touches[0].clientX - x0), dy = Math.abs(e.touches[0].clientY - y0); if (dx + dy < 1) return; on = dx > dy; ok = can(e.target, L, on); } if (!ok && e.cancelable) e.preventDefault(); }, { passive: false, capture: true });
+  document.addEventListener('touchmove', e => { const L = layer(); if (!L || e.touches.length > 1) return; if (on === null) { const dx = Math.abs(e.touches[0].clientX - x0), dy = Math.abs(e.touches[0].clientY - y0); if (dx + dy < 1 || e.touches[0].touchType === 'stylus' && dx + dy < 12) return; on = dx > dy; ok = can(e.target, L, on); } if (!ok && e.cancelable) e.preventDefault(); }, { passive: false, capture: true });
   document.addEventListener('wheel', e => { const L = layer(); if (L && !can(e.target, L, Math.abs(e.deltaX) > Math.abs(e.deltaY))) e.preventDefault(); }, { passive: false, capture: true }); }
 // 新しい版が届いたら、じゃまにならない時に入れ替える（開きっぱなしだと、いつまでも古い版のままになるため）
 if ('serviceWorker' in navigator) {
