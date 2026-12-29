@@ -2,9 +2,10 @@
 // 本の文字を12,000字くらいずつ関数 deepbook-trailer に渡して要点を拾い（安いAI）、最後まで来たら予告編を作る。答え合わせは読み終えたときに、同じ要点から作る
 import * as S from './store.js';
 import * as O from './ocr.js';
-import { openPdf } from './pdf.js';
+import { openPdf, pageText, look } from './pdf.js';
 import { page } from './ahead.js';
 import { clean } from './ear.js';
+const FAST = 'deepbook-trailer-scan', IMGS = 10, SIDE = 3;   // はやく作るとき：1回に見せるページの画像の数と、同時に頼む数
 const FN = 'deepbook-trailer', key = b => 'tr-' + b, PART = 12000;
 export const of = b => { const r = S.items.get(key(b)); return r && !r.data.deleted ? r.data : null; };
 export function trailer(C) {
@@ -13,47 +14,87 @@ export function trailer(C) {
   const save = (id, p) => S.save('trailer', key(id), p), fresh = () => { if (view?.wait) draw(); C.changed?.(); };
 
   // ── 作る ──
+  const slow = id => { const v = of(id); return v?.on && !v.fast; };   // 途中で「はやく作る」に切り替えたら、文字の読み取りはやめる
   async function feed(id, P, { go, ocr, note }) {
     const n = P.numPages;
     while (of(id)?.next < n) {
-      const v = of(id); if (!v.on || !go()) return 'stop'; const ps = []; let i = v.next, len = 0;
-      while (i < n && len < PART) { if (!go() || !of(id)?.on) return 'stop'; const p = await page(id, P, i, ocr(i), note); if (!p) return 'wait'; ps.push(p); len += p.text.replace(/\s/g, '').length; i++; if (now) now.p = i; }
-      const pages = clean(ps).filter(x => x.t).map(x => ({ p: x.p + 1, t: x.t })), b = S.book(id); if (!b || !of(id)?.on) return 'stop';
+      const v = of(id); if (!v.on || v.fast || !go()) return 'stop'; const ps = []; let i = v.next, len = 0;
+      while (i < n && len < PART) { if (!go() || !slow(id)) return 'stop'; const p = await page(id, P, i, ocr(i), note); if (!p) return 'wait'; ps.push(p); len += p.text.replace(/\s/g, '').length; i++; if (now) now.p = i; }
+      const pages = clean(ps).filter(x => x.t).map(x => ({ p: x.p + 1, t: x.t })), b = S.book(id); if (!b || !slow(id)) return 'stop';
       let r = { notes: [], yen: 0 }; if (pages.reduce((s, x) => s + x.t.length, 0) > 80) r = await api({ action: 'digest', title: b.title, pages }, FN);
-      const w = of(id); if (w?.on && w.next === v.next) await save(id, { notes: [...(w.notes ?? []), ...r.notes], next: i, yen: (w.yen || 0) + r.yen, err: '', tries: 0 }); fresh();
+      const w = of(id); if (w?.on && !w.fast && w.next === v.next) await save(id, { notes: [...(w.notes ?? []), ...r.notes], next: i, yen: (w.yen || 0) + r.yen, err: '', tries: 0 }); fresh();
     }
+    return build(id, now);
+  }
+  const joining = new Set();
+  async function build(id, now) {
+    if (joining.has(id)) return 'stop'; joining.add(id); try { return await built(id, now); } finally { joining.delete(id); }
+  }
+  async function built(id, now) {
     const v = of(id), b = S.book(id); if (!v?.on || v.pre || !b) return 'stop'; if (now) now.say = '予告編を組み立てています';  fresh();
     const { pre, yen } = await api({ action: 'pre', title: b.title, author: b.author, toc: (b.guide?.toc ?? []).map(t => t.title), notes: v.notes }, FN); if (!of(id)?.on) return 'stop';
     await save(id, { pre, on: false, err: '', tries: 0, yen: (of(id).yen || 0) + yen, preAt: Date.now() }); C.renew(id);
     C.sync(); fresh(); if (!view) toast(`「${b.title.slice(0, 20)}」の予告編ができました`); return 'done';
   }
+  // はやく作る：ページの画像をそのままAIに見せる。端末の中の文字読み取りを待たない。本を読んでいる間も進む
+  let quick = null; const nap = t => new Promise(o => setTimeout(o, t));
+  async function part(id, P, i, go) {
+    const pages = []; let imgs = 0, len = 0;
+    while (i < P.numPages && imgs < IMGS && len < PART) {
+      while (C.rd.anim) await nap(80); if (!go()) return null;
+      let t = await pageText(P, i).catch(() => ''); if (t.length < 6) t = await S.get('blobs', `t:${id}:${i}`);
+      if (t == null) { pages.push({ p: i + 1, img: await look(P, i) }); imgs++; await nap(30); } else { const s = clean([{ p: i, text: t }])[0]?.t ?? ''; if (s) pages.push({ p: i + 1, t: s }); len += s.length; } i++;
+    }
+    return { pages, imgs, len, next: i };
+  }
+  async function rush(id, P, go) {
+    const done = new Map(), run = new Set(); let i = of(id).next, bad = null, seq = Promise.resolve(); quick = { id, p: i, from: i, t0: Date.now(), n: P.numPages };
+    // できた分から、ページの順に保存する（途中で止まっても、そこから続けられる）
+    const keep = () => { seq = seq.then(async () => { for (let v; (v = of(id)) && done.has(v.next);) { const d = done.get(v.next); done.delete(v.next); await save(id, { notes: [...(v.notes ?? []), ...d.notes], next: d.next, yen: (v.yen || 0) + d.yen, err: '', tries: 0 }); if (quick) quick.p = d.next; } fresh(); }); return seq; };
+    while (i < P.numPages && !bad && go()) {
+      const c = await part(id, P, i, go); if (!c) break; const at = i; i = c.next;
+      const ask = async n => { try { if (!c.imgs && c.len < 80) return { notes: [], yen: 0 }; return await api({ ...(c.imgs ? {} : { action: 'digest' }), title: S.book(id)?.title ?? '', pages: c.pages }, c.imgs ? FAST : FN); } catch (e) { if (!n || !go() || /ログイン/.test(e.message)) throw e; await nap(4000); return ask(n - 1); } };
+      const job = ask(2).then(r => { done.set(at, { notes: r.notes, yen: r.yen, next: c.next }); return keep(); }).catch(e => { bad ??= e; }).finally(() => { c.pages.length = 0; run.delete(job); }); run.add(job); if (run.size >= SIDE) await Promise.race(run);
+    }
+    await Promise.all(run); await seq; if (bad) throw bad; if (of(id)?.next < P.numPages || !go()) return; await build(id, quick);
+  }
+  async function fast() {
+    if (quick || !navigator.onLine || !C.ready() || C.halt()) return; quick = {}; let id, lock, P;
+    try {
+      const L = [...S.items.values()].filter(r => r.kind === 'trailer' && r.data.on && r.data.fast && !r.data.deleted && !(r.data.tries >= 3) && S.book(r.data.book)).map(r => r.data).sort((a, b) => a.at - b.at); if (!L.length) return;
+      const have = new Map((await S.all('files')).map(f => [f.id, f])), v = L.find(v => have.has(v.book)); if (!v) return;
+      id = v.book; lock = await navigator.wakeLock?.request('screen').catch(() => null); P = await openPdf(id, have.get(id).size); await rush(id, P, () => { const w = of(id); return !!w?.on && w.fast && !C.halt() && navigator.onLine; });
+    } catch (e) { console.warn('trailer fast', e); const v = id && of(id); if (v?.on && navigator.onLine && !document.hidden && !/つながっていません/.test(e.message)) await save(id, { err: e.message, tries: (v.tries || 0) + 1 }); fresh(); } finally { quick = null; P?.destroy(); lock?.release().catch(() => {}); }
+  }
   // 本棚では足りない文字を読みながら、読む画面では開いている本の読み取りずみの分だけ進める
   async function all() {
     if (act || !navigator.onLine || !C.ready()) return; act = true; let id, lock;
     try {
-      const cur = C.cur(), have = new Map((await S.all('files')).map(f => [f.id, f])), L = [...S.items.values()].filter(r => r.kind === 'trailer' && r.data.on && !r.data.deleted && !(r.data.tries >= 3) && have.has(r.data.book) && S.book(r.data.book)).map(r => r.data).sort((a, b) => a.at - b.at);
+      const cur = C.cur(), have = new Map((await S.all('files')).map(f => [f.id, f])), L = [...S.items.values()].filter(r => r.kind === 'trailer' && r.data.on && !r.data.fast && !r.data.deleted && !(r.data.tries >= 3) && have.has(r.data.book) && S.book(r.data.book)).map(r => r.data).sort((a, b) => a.at - b.at);
       if (cur) { const v = L.find(v => v.book === cur.id); if (v) { id = v.book; now = { id, p: v.next }; await feed(id, C.pdf(), { ocr: i => i < C.rd.cur, go: () => C.cur()?.id === id }); } return; }
       const can = !S.cfg.get('ahOff', 0);
       for (const v of L) { let P; id = v.book; const go = () => !C.cur() && !C.busy(); if (!go()) break; now = { id, p: v.next }; try { P = await openPdf(id, have.get(id).size); const n = P.numPages, tl = (S.book(id)?.title ?? '').slice(0, 24); if (can) { S.cfg.set('ahRun', 1); lock ??= await navigator.wakeLock?.request('screen').catch(() => null); } await feed(id, P, { ocr: () => can, go, note: i => { C.note(`「${tl}」の予告編を作るため、文字を読んでいます（${i + 1} / ${n}ページ）`); if (now) now.p = i; } }); } finally { S.cfg.set('ahRun', 0); P?.destroy(); C.note(''); } }
     } catch (e) { console.warn('trailer', e); const v = id && of(id); if (v?.on && navigator.onLine) await save(id, { err: e.message, tries: (v.tries || 0) + 1 }); fresh(); } finally { act = false; now = null; lock?.release().catch(() => {}); }
   }
-  async function start(id) { const v = of(id); await save(id, { book: id, on: true, next: v?.next || 0, notes: v?.notes ?? [], at: Date.now(), err: '', tries: 0, deleted: false }); C.sync(); fresh(); all(); }
+  async function start(id, q) { const v = of(id); await save(id, { book: id, on: true, fast: q ?? !!v?.fast, next: v?.next || 0, notes: v?.notes ?? [], at: Date.now(), err: '', tries: 0, deleted: false }); C.sync(); fresh(); of(id).fast ? fast() : all(); }
   const stop = id => save(id, { on: false });
   const drop = id => of(id) ? save(id, { deleted: true, on: false, notes: [], pre: null, post: null }) : null;
   // 今の様子を1文で
   async function say(id) {
-    const v = of(id), b = S.book(id); if (!v || !b) return ''; if (v.err) return `止まりました：${v.err}`; if (now?.id === id && now.say) return now.say + '（1分ほど）'; if (!v.on) return '';
+    const v = of(id), b = S.book(id); if (!v || !b) return ''; if (v.err) return `止まりました：${v.err}`; if (now?.id === id && now.say || quick?.id === id && quick.say) return '予告編を組み立てています（1分ほど）'; if (!v.on) return '';
+    if (v.fast) { const Q = quick?.id === id ? quick : null, d = Q ? Q.p - Q.from : 0, m = d ? Math.ceil((Date.now() - Q.t0) / d * (b.pages - Q.p) / 6e4) + 1 : 0; return `AIがページを見ています（${v.next} / ${b.pages}ページ）${m ? `。あと${m}分ほど` : ''}。待たずに、この本もほかの本も読めます`; }
     const n = Math.max(v.next, now?.id === id ? now.p : 0, (await S.texts(id)).size), tool = await O.has(), own = v.next > 0;
     return n >= b.pages ? '本の要点を拾っています' : !tool && !own ? '文字の読み取りデータ（約55MB）を受け取ると、進みます（設定から）' : `本の文字を読んでいます（${Math.min(n, b.pages)} / ${b.pages}ページ）`;
   }
+  const cost = (b, from, k = .05) => `約${Math.round((b.pages - from) * k + 5)}円`;   // 画像で見せるときの目安。文字が入っている本はこれより安い
   // 案内や本の情報に置くひとかたまり
   function card(id) {
     const v = of(id), b = S.book(id), post = v?.pre && b.status === 'done';
-    const inner = v?.pre ? `<div class="acts"><button class="primary grow" data-tr="pre">予告編を見る</button>${post ? `<button class="grow" data-tr="post">答え合わせ</button>` : ''}</div>` : v?.on || v?.err ? `<p class="sub" data-trs>用意しています…</p><div class="acts">${v.err ? '<button data-tr="go">もう一度やってみる</button>' : ''}<button data-tr="no">やめる</button></div>` : `<p class="sub">AIが本を最後まで読んで、読む前に見る5枚を作ります。読み終えると、答え合わせの5枚ができます。</p><div class="acts"><button data-tr="go">予告編を作る（約10〜15円）</button></div>`;
+    const inner = v?.pre ? `<div class="acts"><button class="primary grow" data-tr="pre">予告編を見る</button>${post ? `<button class="grow" data-tr="post">答え合わせ</button>` : ''}</div>` : v?.on || v?.err ? `<p class="sub" data-trs>用意しています…</p><div class="acts">${v.err ? '<button data-tr="go">もう一度やってみる</button>' : ''}${!v.fast ? `<button class="primary" data-tr="quick">はやく作る（数分・${cost(b, v.next)}）</button>` : ''}<button data-tr="no">やめる</button></div>` : `<p class="sub">AIが本を最後まで読んで、読む前に見る5枚を作ります。読み終えると、答え合わせの5枚ができます。待っている間も本は読めます。</p><div class="acts"><button data-tr="quick">はやく作る（数分・${cost(b, 0)}）</button><button data-tr="slow">ゆっくり作る（${cost(b, 0, .02)}）</button></div><p class="sub">ゆっくりのほうは、iPadの中で文字を読むので、厚い本だと1時間以上かかります。</p>`;
     if (v && !v.pre) setTimeout(async () => { const t = await say(id); for (const e of document.querySelectorAll('[data-trs]')) if (e.closest('[data-trb]')?.dataset.trb === id) e.textContent = t; }, 60);
     return `<div class="trb" data-trb="${id}"><b>予告編</b>${inner}</div>`;
   }
-  document.addEventListener('click', async e => { const t = e.target.closest('[data-tr]'); if (!t) return; const w = t.closest('[data-trb]'), id = w.dataset.trb, k = t.dataset.tr; if (k === 'pre' || k === 'post') { C.shut(); return open(id, k); } t.disabled = true; if (k === 'go') { await start(id); toast('用意を始めました。できたら知らせます'); } else await stop(id); if (w.isConnected) w.outerHTML = card(id); });
+  document.addEventListener('click', async e => { const t = e.target.closest('[data-tr]'); if (!t) return; const w = t.closest('[data-trb]'), id = w.dataset.trb, k = t.dataset.tr; if (k === 'pre' || k === 'post') { C.shut(); return open(id, k); } t.disabled = true; if (k !== 'no') { await start(id, k === 'quick' ? true : k === 'slow' ? false : undefined); toast('用意を始めました。できたら知らせます'); } else await stop(id); if (w.isConnected) w.outerHTML = card(id); });
   setInterval(async () => { for (const w of document.querySelectorAll('[data-trb]')) { const id = w.dataset.trb, e = w.querySelector('[data-trs]'); if (!e || document.hidden) continue; const v = of(id); if (v?.pre || v?.err && !w.querySelector('[data-tr=go]')) w.outerHTML = card(id); else e.textContent = await say(id) || e.textContent; } }, 3000);
 
   // ── 見る ──
@@ -116,5 +157,5 @@ export function trailer(C) {
   });
   document.addEventListener('keydown', e => { if (!view) return; if (e.key === 'Escape') { close(); e.stopImmediatePropagation(); } else if (!view.wait && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { to(pos() + (e.key === 'ArrowRight' ? 1 : -1)); e.stopImmediatePropagation(); e.preventDefault(); } }, true);
   addEventListener('resize', () => { if (view && !view.wait) mark(); });
-  return { close, greet, goal, choose, all, start, stop, drop, card, open, of, on: () => !!view, ready: id => !!of(id)?.pre, isNew: id => !!of(id)?.pre && !of(id).seen };
+  return { close, greet, goal, choose, all, fast, start, stop, drop, card, open, of, on: () => !!view, ready: id => !!of(id)?.pre, isNew: id => !!of(id)?.pre && !of(id).seen };
 }

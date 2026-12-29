@@ -32,6 +32,8 @@ export async function draw(pdf, i, width, crop, maxPx = 6e6) {
   return cv;
 }
 export const free = cv => { if (cv) cv.width = cv.height = 0; };
+// AIに見せる画像。見開きで取り込んだ横長のページは、字がつぶれないように大きめにする
+export async function look(pdf, i) { const v = (await pdf.getPage(i + 1)).getViewport({ scale: 1 }); return (await jpeg(pdf, i, v.width > v.height ? 1400 : 900, .6)).split(',')[1]; }
 export async function jpeg(pdf, i, width, q = 0.75) { const c = await draw(pdf, i, width); const d = c.toDataURL('image/jpeg', q); free(c); return d; }
 
 // 文字のある範囲を何ページか調べて、共通の余白を決める

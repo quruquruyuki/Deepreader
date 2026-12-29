@@ -64,7 +64,7 @@ export const due = b => b && !b.isbnAt && !b.deleted;
 export function queue({ api, on, busy, done, note }) {
   let act = false; return async function next() {
     if (act || !on() || !navigator.onLine) return; act = true; const seen = new Set(); let hit = 0, need = 0; S.cfg.set('isbnRun', 1);
-    try { while (on() && !busy() && navigator.onLine) { const have = new Map((await S.all('files')).map(f => [f.id, f])), b = S.books().find(x => due(x) && have.has(x.id) && !seen.has(x.id)); if (!b) break; seen.add(b.id); let P; try { P = await openPdf(b.id, have.get(b.id).size); const r = await run(b.id, P, api, { go: () => on() && !busy(), say: (k, n) => note(b, k, n) }); if (r.stop) break; if (r.skip) need++; if (r.changed) { hit++; done(b.id, r.changed); } } catch (e) { console.warn('isbn', e); if (/ログイン/.test(e.message)) break; } finally { P?.destroy(); } } }
+    try { while (on() && !busy() && navigator.onLine) { const have = new Map((await S.all('files')).map(f => [f.id, f])), b = S.books().find(x => due(x) && have.has(x.id) && !seen.has(x.id)); if (!b) break; seen.add(b.id); let P; try { P = await openPdf(b.id, have.get(b.id).size); const r = await run(b.id, P, api, { go: () => on() && !busy(), say: (k, n) => note(b, k, n) }); if (r.stop) break; if (r.skip) need++; if (r.ok) { hit++; done(b.id, r.changed, r.book); } } catch (e) { console.warn('isbn', e); if (/ログイン/.test(e.message)) break; } finally { P?.destroy(); } } }
     finally { act = false; S.cfg.set('isbnRun', 0); note(null, need); }
   };
 }

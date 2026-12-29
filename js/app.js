@@ -116,6 +116,7 @@ async function coverOf(id) { if (!cov.has(id)) cov.set(id, await S.get('blobs', 
 let flt = '', fq = ''; const inF = (b, k) => !k || (k[0] === 's' && k[1] === ':') ? !k || (b.status || 'unread') === k.slice(2) : (k === 'fav' ? b.fav : k === 'bm' ? b.bm?.length : k[0] === 'g' ? b.genre === k.slice(2) : (b.tags ?? []).includes(k.slice(2)));
 const Log = log({ esc, mins, cfg, box: $('week'), cover: b => cov.get(b.id) ? `<img src="${cov.get(b.id)}" alt="">` : `<span class="nc">${esc(b.title.slice(0, 8))}</span>` });
 async function renderShelf() {
+  showNamed();
   have = new Set((await S.all('files')).map(f => f.id));
   const bs = S.books(); for (const b of bs) await coverOf(b.id);
   const im = b => cov.get(b.id) ? `<img class="cov" src="${cov.get(b.id)}" alt="">` : `<div class="cov none">${esc(b.title)}</div>`;
@@ -312,8 +313,14 @@ function thumbs() {
 }
 
 // ── 奥付のISBNから書名を入れる ──
-const named = c => toast(`「${c.from.slice(0, 18)}」の書名を「${c.to.slice(0, 40)}」にしました`);
-const nameQ = I.queue({ api, on: () => rs().isbn && cfg.get('in', 0), busy: () => !!cur || importing || document.hidden, done: (id, c) => { named(c); if (!$('shelf').hidden && !$('dlg').open) renderShelf(); }, note: (b, k, n) => { if (importing) return; const e = $('imp'); if (!b && k && !cur && !cfg.get('isbnLater', 0)) return needData(e, k); if (b) { e.hidden = false; e.dataset.i = 1; e.innerHTML = `奥付から書名を調べています　${esc(b.title)}（${k}/${n}ページ目）`; } else if (e.dataset.i) { delete e.dataset.i; e.hidden = true; e.innerHTML = ''; } } });
+// 分かった書名は、読んだことを確かめて閉じるまで本棚に残す（下のほうに一瞬出るだけだと見逃すため）
+const named = (id, c, x) => { if (c) toast(`「${c.from.slice(0, 18)}」の書名を「${c.to.slice(0, 40)}」にしました`); cfg.set('named', [...cfg.get('named', []).filter(n => n.id !== id), { id, from: c?.from ?? '', to: c?.to ?? S.book(id)?.title ?? x.title, by: [x.author, x.publisher].filter(Boolean).join('・') }].slice(-30)); showNamed(); };
+function showNamed() {
+  const L = cfg.get('named', []).filter(n => S.book(n.id)), e = $('named'); e.hidden = !L.length; if (!L.length) { e.innerHTML = ''; return; }
+  e.innerHTML = `<b>奥付から書名が分かりました${L.length > 1 ? `（${L.length}冊）` : ''}</b>${L.slice(-5).reverse().map(n => `<button class="nmi" data-id="${esc(n.id)}"><span>${esc(n.to)}</span><small>${esc(n.by)}${n.from ? `${n.by ? '　' : ''}前の名前：${esc(n.from)}` : ''}</small></button>`).join('')}${L.length > 5 ? `<p class="sub">ほか${L.length - 5}冊</p>` : ''}<div class="acts"><button data-k="ok">閉じる</button></div>`;
+  e.onclick = x => { if (x.target.closest('[data-k=ok]')) { cfg.set('named', []); showNamed(); } const b = x.target.closest('.nmi'); if (b) bookInfo(b.dataset.id); };
+}
+const nameQ = I.queue({ api, on: () => rs().isbn && cfg.get('in', 0), busy: () => !!cur || importing || document.hidden, done: (id, c, x) => { named(id, c, x); if (!$('shelf').hidden && !$('dlg').open) renderShelf(); }, note: (b, k, n) => { if (importing) return; const e = $('imp'); if (!b && k && !cur && !cfg.get('isbnLater', 0)) return needData(e, k); if (b) { e.hidden = false; e.dataset.i = 1; e.innerHTML = `奥付から書名を調べています　${esc(b.title)}（${k}/${n}ページ目）`; } else if (e.dataset.i) { delete e.dataset.i; e.hidden = true; e.innerHTML = ''; } } });
 // スキャンした本は、読み取りのデータがないと調べられない。受け取るかどうかをたずねる
 function needData(e, n) {
   delete e.dataset.i; e.hidden = false; e.innerHTML = `スキャンした本${n}冊の書名を調べるには、文字の読み取りデータ（約55MB）が要ります。この端末に一度だけ受け取ります。<div class="acts"><button class="primary" data-k="get">受け取る</button><button data-k="later">あとで</button></div>`;
@@ -323,10 +330,10 @@ function needData(e, n) {
   };
 }
 async function getData(say) { if (!navigator.onLine) throw new Error('電波のある所で受け取ってください'); say('文字の読み取りデータを受け取っています…'); await O.warm(p => say(`文字の読み取りデータを受け取っています…${Math.round(p * 100)}%`)); if (!await O.has()) throw new Error('データを受け取れませんでした。もう一度試してください'); }
-const nameAll = async () => { await prep(); await nameQ(); await Tr.all(); await Ah.all(); };
+const nameAll = async () => { await prep(); await Tr.fast(); await nameQ(); await Tr.all(); await Ah.all(); };
 async function nameOpen(id) {
   const P = pdf, ok = () => pdf === P && cur?.id === id; if (!rs().isbn || !I.due(S.book(id)) || !navigator.onLine) return; await new Promise(o => setTimeout(o, 6000)); if (!ok()) return;
-  try { const r = await I.run(id, P, api, { go: ok }); if (r.changed) { named(r.changed); if (ok()) { cur = S.book(id); head(); } } } catch (e) { console.warn('isbn', e); }
+  try { const r = await I.run(id, P, api, { go: ok }); if (r.ok) { named(id, r.changed, r.book); if (r.changed && ok()) { cur = S.book(id); head(); } } } catch (e) { console.warn('isbn', e); }
 }
 
 // ── 読む前の一枚（問いと、先に読む章） ──
@@ -497,8 +504,8 @@ const M = menu({ trail: id => Tr.card(id), trailOn: id => !!Tr.of(id), trailDrop
 function shelfNote(s) { if (importing) return; const e = $('imp'); if (s) { e.hidden = false; e.dataset.i = 1; e.textContent = s; } else if (e.dataset.i) { delete e.dataset.i; e.hidden = true; e.innerHTML = ''; } }
 const Ah = ahead({ api, sync, ready: () => cfg.get('in', 0), cur: () => rdy ? cur : null, pdf: () => pdf, busy: () => !!cur || importing || document.hidden, note: s => shelfNote(s) });
 if (cfg.get('ahRun', 0)) { cfg.set('ahRun', 0); cfg.set('ahOff', 1); }   // 文字を読んでいる途中でアプリが止まったら、本棚での読み取りはやめる（本を開けば読める）
-setInterval(() => { if (cur && rdy && !document.hidden) { Ah.all(); Tr.all(); } }, 45000);
-const Tr = trailer({ $, esc, api, sync, toast, shut, rd, ready: () => cfg.get('in', 0), cur: () => rdy ? cur : null, pdf: () => pdf, busy: () => !!cur || importing || document.hidden, note: s => shelfNote(s), cover: id => cov.get(id), label: (id, i) => label(S.book(id), i), noteDlg: id => noteDlg(id),
+setInterval(() => { if (cur && rdy && !document.hidden) { Ah.all(); Tr.all(); } }, 45000); setInterval(() => { if (!document.hidden) Tr.fast(); }, 8000);
+const Tr = trailer({ $, esc, api, sync, toast, shut, rd, ready: () => cfg.get('in', 0), cur: () => rdy ? cur : null, pdf: () => pdf, busy: () => !!cur || importing || document.hidden, note: s => shelfNote(s), halt: () => importing || document.hidden, cover: id => cov.get(id), label: (id, i) => label(S.book(id), i), noteDlg: id => noteDlg(id),
   dark: v => { tint(); if (v) lastAct = Date.now(); }, changed: () => { if (!$('shelf').hidden && !Tr.on()) renderShelf(); }, renew: id => { if (cur?.id === id) { cur = S.book(id); head(); } },
   read: async id => { if (cur?.id !== id) { if (S.book(id).status === 'done') await S.save('book', id, { status: 'reading', page: 0 }); await openBook(id); } }, toc: async id => { if (cur?.id !== id) await openBook(id); if (cur?.id === id) guideDlg(); }, go: async (id, p) => { if (cur?.id !== id) await openBook(id, true); if (cur?.id === id) jump(p); } });
 const Ear = ear({ Ah: () => Ah, $, esc, toast, dlg, shut, cfg, api, mins, ic, sb, SB, spend, sync, rd, book: () => cur, pdf: () => pdf, cover: id => cov.get(id), toc: () => M.toc(), need: (i, f) => M.need(i, f), peek: i => M.peek(i), ui: v => ui(v), reading: () => !$('reader').hidden && rdy, touch: () => { lastAct = Date.now(); } });
