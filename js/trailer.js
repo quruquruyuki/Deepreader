@@ -4,6 +4,7 @@ import * as S from './store.js';
 import * as O from './ocr.js';
 import { openPdf, pageText, look } from './pdf.js';
 import { page } from './ahead.js';
+import { hush } from './calm.js';
 import { clean } from './ear.js';
 const FAST = 'deepbook-trailer-scan', IMGS = 10, SIDE = 3;   // はやく作るとき：1回に見せるページの画像の数と、同時に頼む数
 const FN = 'deepbook-trailer', key = b => 'tr-' + b, PART = 12000;
@@ -41,7 +42,7 @@ export function trailer(C) {
   async function part(id, P, i, go) {
     const pages = []; let imgs = 0, len = 0;
     while (i < P.numPages && imgs < IMGS && len < PART) {
-      while (C.rd.anim) await nap(80); if (!go()) return null;
+      await hush(); if (!go()) return null;
       let t = await pageText(P, i).catch(() => ''); if (t.length < 6) t = await S.get('blobs', `t:${id}:${i}`);
       if (t == null) { pages.push({ p: i + 1, img: await look(P, i) }); imgs++; await nap(30); } else { const s = clean([{ p: i, text: t }])[0]?.t ?? ''; if (s) pages.push({ p: i + 1, t: s }); len += s.length; } i++;
     }

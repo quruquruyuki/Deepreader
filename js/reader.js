@@ -1,4 +1,5 @@
 // 読む画面：見開きの組み方、ページ移動（6種類）、表示サイズ、拡大、線を引く
+import { touched, held } from './calm.js';
 import { draw, free, sharpen } from './pdf.js';
 const NS = 'http://www.w3.org/2000/svg';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -11,7 +12,7 @@ export class Reader {
     this.stage = stage; this.cb = cb; this.pdf = null; this.cache = new Map(); this.els = new Map(); this.drawing = false; this.marks = () => []; this.booked = () => false; this.gen = 0;
     this.tap = { edge: 'turn', dbl: true, up: true, three: true };
     this._events();
-    let t; new ResizeObserver(() => { clearTimeout(t); t = setTimeout(() => this.pdf && !this.stage.hidden && this.stage.clientWidth && this.build(this.cur), 120); }).observe(stage);
+    let t; new ResizeObserver(() => { clearTimeout(t); const fit = () => { if (this.touching) return void (t = setTimeout(fit, 120)); this.pdf && !this.stage.hidden && this.stage.clientWidth && this.rebuild(); }; t = setTimeout(fit, 120); }).observe(stage);
   }
   async load(pdf, opt) {
     this.close(); this.pdf = pdf; this.n = pdf.numPages;
@@ -24,12 +25,14 @@ export class Reader {
   async scan() {
     const pdf = this.pdf, base = this.sizes[0]; let odd = false;
     for (let i = 0; i < this.n; i++) { if (!this.sizes[i]) { await this.measure(i); if (pdf !== this.pdf) return null; if (this.wide(i) || Math.abs(this.sizes[i].w / this.sizes[i].h - base.w / base.h) > .02) odd = true; } }
-    if (odd) this.build(this.cur);
+    if (odd) { while (this.touching) await new Promise(o => setTimeout(o, 100)); if (pdf !== this.pdf) return null; this.rebuild(); }
     return this.sizes;
   }
   close() { this.gen++; this.anim?.stop(); this.anim = null; this.drop(); this.pdf?.destroy(); this.pdf = null; this.stage.replaceChildren(); this.els.clear(); this.box = null; }
   drop() { for (const p of this.cache.values()) p.then(free, () => {}); this.cache.clear(); }
-  set(opt) { Object.assign(this, opt); this.drop(); if (!this.pdf) return; this.build(this.cur); return this.ready(); }
+  set(opt) { Object.assign(this, opt); this.drop(); if (!this.pdf) return; this.rebuild(); return this.ready(); }
+  // 組み直すときは、めくっている途中のページを先に送り終える（めくりが取り消されないように）
+  rebuild() { this.anim?.finish?.(); this.build(this.cur); }
   size(i) { return this.sizes[i] ?? this.sizes[0]; }
   wide(i) { const s = this.size(i); return s.w > s.h; }
   cropOf(i) { return this.crop && !(i === 0 && this.cover) && !this.wide(i) ? this.crop : FULL; }
@@ -124,7 +127,7 @@ export class Reader {
     this.anim = { stop: () => { cancelAnimationFrame(raf); this.anim = null; }, finish: done }; raf = requestAnimationFrame(step);
   }
   go(d) {
-    if (!this.pdf) return; this.anim?.finish?.();
+    if (!this.pdf) return; touched(); this.anim?.finish?.();
     if (!this.units[this.ui + d]) { if (d > 0) this.cb.onEnd(); return; }
     if (this.box) return this.show(this.units[this.ui + d].find(p => p !== null), true);
     this.settle(d);
@@ -172,7 +175,7 @@ export class Reader {
     const gen = this.gen, near = new Set(), run = async () => { if (this.busy) return; this.busy = true; try { while (gen === this.gen) { const el = [...near].filter(e => e.querySelector('.leaf[data-page]:not(:has(canvas))')).sort((a, b) => Math.abs(a._k - this.ui) - Math.abs(b._k - this.ui))[0]; if (!el) break; await this.fill(el); if (el.querySelector('.leaf[data-page]:not(:has(canvas))')) { near.delete(el); } } } finally { this.busy = false; } };
     const io = new IntersectionObserver(es => { if (gen !== this.gen) return io.disconnect(); for (const x of es) { if (x.isIntersecting) near.add(x.target); else { near.delete(x.target); x.target.querySelectorAll('canvas').forEach(c => c.remove()); } } this.trim(new Set([...near].flatMap(e => this.units[e._k]))); run(); }, { root: B, rootMargin: '60%' });
     [...I.children].forEach(e => io.observe(e)); const start = this.units[this.ui].find(p => p !== null); this.show(start); this.report();
-    let t; B.addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(() => gen === this.gen && this.track(), 140); }, { passive: true });
+    let t; B.addEventListener('scroll', () => { touched(); clearTimeout(t); t = setTimeout(() => gen === this.gen && this.track(), 140); }, { passive: true });
   }
   contSize() { const g = this.stage.clientWidth * this.gap / 100; for (const el of this.box.firstChild.children) { const z = this.cz, x = this.axis === 'x'; el.style.width = (x ? el._g.w * z + g : Math.max(this.stage.clientWidth, el._g.w * z)) + 'px'; el.style.height = (x ? Math.max(this.stage.clientHeight, el._g.h * z) : el._g.h * z + g) + 'px'; el.firstChild.style.transform = `translate(-50%,-50%) scale(${z})`; } }
   atEnd() { const B = this.box; return this.axis === 'x' ? Math.abs(B.scrollLeft) + B.clientWidth >= B.scrollWidth - 4 : B.scrollTop + B.clientHeight >= B.scrollHeight - 4; }
@@ -211,22 +214,24 @@ export class Reader {
     const at = e => { for (const d of this.leaves()) { const r = d.getBoundingClientRect(); if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) { const c = d._l.c; return { d, x: c.l + (e.clientX - r.left) / r.width * (c.r - c.l), y: c.t + (e.clientY - r.top) / r.height * (c.b - c.t) }; } } };
     const inLeaf = (d, e) => { const r = d.getBoundingClientRect(), c = d._l.c; return { x: clamp(c.l + (e.clientX - r.left) / r.width * (c.r - c.l), 0, 1), y: clamp(c.t + (e.clientY - r.top) / r.height * (c.b - c.t), 0, 1) }; };
     const dropLive = () => { live?.g.remove(); live = null; }, mid = () => { const a = [...P.values()]; return { x: a.reduce((s, p) => s + p.x, 0) / a.length, y: a.reduce((s, p) => s + p.y, 0) / a.length }; };
+    const hold = () => { this.touching = P.size > 0; held(P.size); };
     st.addEventListener('pointerdown', e => {
       if (!this.pdf || e.button > 0) return; const pen = e.pointerType === 'pen';
       if (!pen && Date.now() - penAt < 600) return;             // ペンを使っている間の手のひらは無視
       if (!this.box || pen || this.drawing) try { st.setPointerCapture(e.pointerId); } catch {}
       if (pen) { P.clear(); penAt = Date.now(); }
-      P.set(e.pointerId, local(e));
+      P.set(e.pointerId, local(e)); hold();
       if (P.size > 1) clearTimeout(holdT);
       if (P.size === 3) { mode = 'three'; c0 = mid(); this.place0(); return; }
       if (P.size === 2) {
         dropLive(); if (mode === 'flip') this.place0(); mode = 'pinch'; const [a, b] = [...P.values()]; d0 = Math.hypot(a.x - b.x, a.y - b.y) || 1; z0 = this.zoom; c0 = mid(); v0 = this.box ? null : { x: el()._x, y: el()._y }; return;
       }
       if (P.size > 3) return;
-      this.anim?.finish?.(); start = { ...local(e), t: Date.now(), e }; hist = [];
+      this.anim?.finish?.(); start = { ...local(e), t: e.timeStamp, e }; hist = [];
       const h = (pen || this.drawing) && at(e);
       // 指で長押し：その段落をAIに聞く
-      clearTimeout(holdT); if (!h && !pen && this.tap?.hold && this.cb.onHold) { const e0 = { clientX: e.clientX, clientY: e.clientY }; holdT = setTimeout(() => { if (mode !== 'wait' || P.size !== 1) return; const a = at(e0); if (!a) return; mode = 'done'; this.cb.onHold(a, e0); }, 550); }
+      clearTimeout(holdT); if (!h && !pen && this.tap?.hold && this.cb.onHold) { const e0 = { clientX: e.clientX, clientY: e.clientY }; let due = performance.now() + 550; const fire = () => { if (mode !== 'wait' || P.size !== 1) return; if (performance.now() - due > 60) { due = performance.now() + 90; holdT = setTimeout(fire, 90); return; }   // 画面が止まっていた後は、離した合図が先に届くのを待つ（押しただけなのに長押しにしない）
+        const a = at(e0); if (!a) return; mode = 'done'; this.cb.onHold(a, e0); }; holdT = setTimeout(fire, 550); }
       if (h) { mode = 'draw'; const g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'mk live'); h.d.querySelector('svg').append(g); live = { d: h.d, g, pts: [{ x: h.x, y: h.y }] }; }
       else { mode = 'wait'; if (!this.box) v0 = { x: el()._x, y: el()._y }; }
     });
@@ -249,7 +254,7 @@ export class Reader {
       if (mode === 'flip') { const d = this.axis === 'x' ? dx : dy; hist.push([e.timeStamp, d]); if (hist.length > 6) hist.shift(); let q = clamp(d * this.sg / this.L, -1, 1); if (!this.units[this.ui + Math.sign(q)]) q *= .18; this.fx === 'none' ? (this.p = q) : this.place(q); }
     });
     const up = e => {
-      clearTimeout(holdT); if (!P.has(e.pointerId)) return; const p = local(e), c = P.size > 1 ? mid() : null; P.delete(e.pointerId); const cancel = e.type === 'pointercancel';
+      clearTimeout(holdT); if (!P.has(e.pointerId)) return; const p = local(e), c = P.size > 1 ? mid() : null; P.delete(e.pointerId); hold(); const cancel = e.type === 'pointercancel';
       if (mode === 'three') { if (cancel || !c) { mode = 'done'; return; } const dx = c.x - c0.x; mode = 'done'; if (Math.abs(dx) > 50 && this.tap.three) this.cb.onThree?.((dx > 0) === this.rtl ? 1 : -1); return; }
       if (mode === 'pinch') { mode = 'done'; if (this.box) { if (this.pz) { this.zoomTo(this.pz < 1.08 ? 1 : this.pz); this.pz = null; } return; } const u = el(); if (u._z < 1.08) { u._z = 1; this.unzoom(u); this.view(u, true); } else this.crisp(u); return; }
       if (P.size) return; const m = mode; mode = null; if (!start) return; const dx = p.x - start.x, dy = p.y - start.y, moved = Math.hypot(dx, dy), l = live; dropLive();
@@ -260,7 +265,7 @@ export class Reader {
       if (cancel || m === 'done') return;
       if (m === 'up') { if (dy < -90 && this.tap.up) this.cb.onUp?.(); return; }
       if (m === 'draw' && moved > 10 && l) return this.cb.onStroke(l.d._l.i, toLine(snap(l.pts, l.d._l.s), l.d), l.d._l.s);
-      if (moved < 10 && Date.now() - start.t < 600) tapped(start.e, p);
+      if (moved < 10 && e.timeStamp - start.t < 600) tapped({ clientX: start.e.clientX, clientY: start.e.clientY, t1: e.timeStamp }, p);
     };
     const tapped = (e, p) => {
       const h = at(e);
@@ -269,8 +274,8 @@ export class Reader {
       if (edge && this.tap.edge !== 'none') { if (this.tap.edge === 'menu') return this.cb.onTap(); return this.step(this.tap.edge === 'next' ? 1 : (f < .3) === this.rtl ? 1 : -1); }
       // 真ん中：2回続けて押したら拡大、1回ならメニュー
       if (!this.tap.dbl) return this.cb.onTap();
-      if (tap0 && Date.now() - tap0 < 320) { clearTimeout(tapT); tap0 = 0; return this.cb.onDouble(p); }
-      tap0 = Date.now(); clearTimeout(tapT); tapT = setTimeout(() => { tap0 = 0; this.cb.onTap(); }, 260);
+      if (tap0 && e.t1 - tap0 < 320) { clearTimeout(tapT); tap0 = 0; return this.cb.onDouble(p); }
+      tap0 = e.t1; clearTimeout(tapT); tapT = setTimeout(() => { tap0 = 0; this.cb.onTap(); }, 260);
     };
     st.addEventListener('pointerup', up); st.addEventListener('pointercancel', up); st.addEventListener('contextmenu', e => e.preventDefault());
     // 指を離したあとに続く click が、開いたばかりの画面を押してしまうのを防ぐ

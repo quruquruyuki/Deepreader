@@ -265,7 +265,7 @@ async function shape(id, P, go) {
 }
 async function settle(id, P) {
   const go = () => pdf === P && cur?.id === id; await new Promise(ok => setTimeout(ok, 600)); if (!go()) return; const was = cur.rtl !== false, n = await shape(id, P, go).catch(() => null); if (!n || !go()) return;
-  cur = S.book(id); const turn = n.dir != null && n.dir !== was; if (!n.crop && !turn) return; while (go() && (rd.anim || rd.drawing)) await new Promise(ok => setTimeout(ok, 200)); if (!go()) return;
+  cur = S.book(id); const turn = n.dir != null && n.dir !== was; if (!n.crop && !turn) return; while (go() && (rd.anim || rd.drawing || rd.touching)) await new Promise(ok => setTimeout(ok, 200)); if (!go()) return;
   await rd.set(readerOpt(cur)); head(); M.tools(); if (turn) toast(n.dir ? '縦書きの本なので、左へ進む向きにしました' : '横書きの本なので、右へ進む向きにしました');
 }
 let prepping = false;

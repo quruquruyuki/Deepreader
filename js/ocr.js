@@ -1,4 +1,5 @@
 // 端末の中の文字認識を呼び出す。無料・電波なしで動く（初めの1回だけデータを受け取る）
+import { hush } from './calm.js';
 import { draw, free } from './pdf.js';
 import { join } from './ocr-core.js';
 const FILES = ['chars.json', 'ort.wasm', 'det.onnx', 'r30.onnx'];
@@ -21,7 +22,7 @@ export const warm = dl => { onDl = dl; return send({ warm: 1 }, []).finally(() =
 // 1ページずつ順番に
 export function read(pdf, i, tick) {
   const run = async () => {
-    const v = (await pdf.getPage(i + 1)).getViewport({ scale: 1 }), c = await draw(pdf, i, v.width >= v.height ? 2000 : 1300), d = c.getContext('2d').getImageData(0, 0, c.width, c.height), m = { buf: d.data.buffer, w: c.width, h: c.height }; free(c);
+    await hush(); const v = (await pdf.getPage(i + 1)).getViewport({ scale: 1 }), c = await draw(pdf, i, v.width >= v.height ? 2000 : 1300); await hush(); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height), m = { buf: d.data.buffer, w: c.width, h: c.height }; free(c);
     const lines = await send(m, [m.buf], tick); return { lines, text: join(lines) };
   };
   const p = tail.then(run); tail = p.catch(() => {}); return p;

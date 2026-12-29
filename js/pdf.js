@@ -1,5 +1,6 @@
 // PDFを開く・ページを描く・余白を見つける
 import { fileReader } from './store.js';
+import { hush } from './calm.js';
 let lib;
 const u = p => new URL('../vendor/pdfjs/' + p, import.meta.url).href;
 async function pdfjs() {
@@ -34,14 +35,24 @@ export async function draw(pdf, i, width, crop, maxPx = 6e6) {
 export const free = cv => { if (cv) cv.width = cv.height = 0; };
 // AIに見せる画像。見開きで取り込んだ横長のページは、字がつぶれないように大きめにする
 export async function look(pdf, i) { const v = (await pdf.getPage(i + 1)).getViewport({ scale: 1 }); return (await jpeg(pdf, i, v.width > v.height ? 1400 : 900, .6)).split(',')[1]; }
-export async function jpeg(pdf, i, width, q = 0.75) { const c = await draw(pdf, i, width); const d = c.toDataURL('image/jpeg', q); free(c); return d; }
+// 画像への変換は、画面の側でやると1枚ごとに画面が止まるので、ワーカーに任せる。使えない端末では toBlob
+let jw, jn = 0; const jq = new Map();
+async function encode(c, q) {
+  if (jw !== null && globalThis.OffscreenCanvas && globalThis.createImageBitmap) try {
+    if (!jw) { jw = new Worker(new URL('./jpg-worker.js', import.meta.url)); jw.onmessage = ({ data: d }) => { const x = jq.get(d.id); jq.delete(d.id); d.err ? x?.ng(new Error(d.err)) : x?.ok(d.url); }; jw.onerror = () => { jw = null; for (const x of jq.values()) x.ng(new Error('worker')); jq.clear(); }; }
+    const bmp = await createImageBitmap(c), id = ++jn; return await new Promise((ok, ng) => { jq.set(id, { ok, ng }); jw.postMessage({ id, bmp, q }, [bmp]); });
+  } catch (e) { console.warn('jpeg', e); jw = null; }
+  const b = await new Promise(o => c.toBlob(o, 'image/jpeg', q)); if (!b) throw new Error('ページを画像にできませんでした');
+  return new Promise((ok, ng) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => ng(r.error); r.readAsDataURL(b); });
+}
+export async function jpeg(pdf, i, width, q = 0.75) { await hush(); const c = await draw(pdf, i, width); try { await hush(); return await encode(c, q); } finally { free(c); } }
 
 // 文字のある範囲を何ページか調べて、共通の余白を決める
 export async function findCrop(pdf) {
   const n = pdf.numPages, box = { l: 1, t: 1, r: 0, b: 0 }; let hit = 0;
   for (const f of [.2, .3, .41, .5, .61, .7, .8]) {
     const i = Math.min(n - 1, Math.round(n * f)); if (i < 1) continue;
-    const c = await draw(pdf, i, 320), w = c.width, h = c.height, d = c.getContext('2d').getImageData(0, 0, w, h).data; free(c);
+    await hush(); const c = await draw(pdf, i, 320), w = c.width, h = c.height, d = c.getContext('2d').getImageData(0, 0, w, h).data; free(c);
     const X = new Uint16Array(w), Y = new Uint16Array(h); let dark = 0;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const k = (y * w + x) * 4; if (d[k] * .3 + d[k + 1] * .59 + d[k + 2] * .11 < 150) { X[x]++; Y[y]++; dark++; } }
     if (dark < w * h * .004) continue;                       // ほぼ白紙のページは使わない
@@ -70,7 +81,7 @@ export function inkDir(d, w, h) {
 export async function findDir(pdf) {
   const n = pdf.numPages; let s = 0, seen = new Set();
   for (const f of [.3, .5, .7, .2, .41, .61, .8, .9]) {
-    const i = Math.min(n - 1, Math.round(n * f)); if (i < 1 || seen.has(i)) continue; seen.add(i); let q = 0;
+    const i = Math.min(n - 1, Math.round(n * f)); if (i < 1 || seen.has(i)) continue; seen.add(i); let q = 0; await hush();
     const b = await textBoxes(pdf, i).catch(() => []), c = b.reduce((a, x) => a + [...x.t].length, 0);
     if (c > 60) { const v = b.reduce((a, x) => a + (x.v ? [...x.t].length : 0), 0); q = v > c * .6 ? 1 : v < c * .4 ? -1 : 0; }
     else { const cv = await draw(pdf, i, 700), d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; q = inkDir(d, cv.width, cv.height); free(cv); }
