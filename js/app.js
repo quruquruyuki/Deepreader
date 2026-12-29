@@ -122,12 +122,11 @@ async function coverOf(id) { if (!cov.has(id)) cov.set(id, await S.get('blobs', 
 let flt = '', fq = ''; const inF = (b, k) => !k || (k[0] === 's' && k[1] === ':') ? !k || (b.status || 'unread') === k.slice(2) : (k === 'fav' ? b.fav : k === 'bm' ? b.bm?.length : k[0] === 'g' ? b.genre === k.slice(2) : (b.tags ?? []).includes(k.slice(2)));
 const Log = log({ esc, mins, cfg, box: $('week'), cover: b => cov.get(b.id) ? `<img src="${cov.get(b.id)}" alt="">` : `<span class="nc">${esc(b.title.slice(0, 8))}</span>` });
 // 中身が前と同じなら触らない（作り直すと、絵が描き直されて画面がちらつく）
-function paint(id, h) { const e = $(id); if (e._h === h && !e.querySelector(':disabled')) return; e._h = h; e.innerHTML = h; }
+function paint(id, h) { const e = $(id); if (e._h === h && !e.querySelector(':disabled')) return; const x = e.querySelector('.row')?.scrollLeft; e._h = h; e.innerHTML = h; if (x) { const w = e.querySelector('.row'); if (w) w.scrollLeft = x; } }
 // 「音読」の欄：音声がある本と、いま作っている本。押すと、その本の音声の一覧
 let heroId = null;
-// ホームの各欄は5冊まで出し、残りはボタンで開く
-const TOP = 5, openS = new Set(), five = (k, a) => openS.has(k) ? a : a.slice(0, TOP), moreB = (k, n) => n > TOP ? `<button class="link more" data-open5="${k}">${openS.has(k) ? `${TOP}冊だけにする` : `ほかの${n - TOP}冊も見る`}</button>` : '';
-function earList() { const a = Ear.books(); paint('earL', a.length ? `<h2>音読<span>${a.length}冊</span></h2><div class="grid">${five('e', a).map(({ id, note }) => { const b = S.book(id); return `<button class="bk" data-ear="${id}">${cov.get(id) ? `<img class="cov" src="${cov.get(id)}" alt="">` : `<div class="cov none">${esc(b.title)}</div>`}<span>${esc(b.title)}</span><small>${esc(note)}</small></button>`; }).join('')}</div>${moreB('e', a.length)}` : ''); }
+// ホームの各欄は1段で、横に送って見る（.row）
+function earList() { const a = Ear.books(); paint('earL', a.length ? `<h2>音読<span>${a.length}冊</span></h2><div class="grid row">${a.map(({ id, note }) => { const b = S.book(id); return `<button class="bk" data-ear="${id}">${cov.get(id) ? `<img class="cov" src="${cov.get(id)}" alt="">` : `<div class="cov none">${esc(b.title)}</div>`}<span>${esc(b.title)}</span><small>${esc(note)}</small></button>`; }).join('')}</div>` : ''); }
 async function renderShelf() {
   showNamed();
   have = new Set((await S.all('files')).map(f => f.id));
@@ -141,8 +140,8 @@ async function renderShelf() {
     paint('hero', `<div class="hero"><button class="bk" data-open="${h.id}" aria-label="続きを読む">${im(h)}</button><div><h3>${esc(h.title)}</h3><p class="sub">${esc(h.author || '')}</p>${h.question ? `<p class="q">${esc(h.question)}</p>` : ''}<div class="depth"><i style="width:${pc}%"></i>${(h.guide?.toc ?? []).map(t => toPdf(h, t.page)).filter(x => x).map(x => `<b style="left:${x / h.pages * 100}%"></b>`).join('')}</div><p class="sub">${Math.round(pc)}%・残り${p.left}ページ・このペースなら${md(p.eta)}に読了</p><div class="acts"><button class="primary" data-open="${h.id}">続きを読む</button><button data-info="${h.id}">詳細</button></div>${Tr.of(h.id) ? Tr.card(h.id) : ''}</div></div>`);
   } else paint('hero', '');
   heroId = h?.id ?? null; Log.draw(); Ear.show();
-  const sec = (k, t, a, f) => a.length ? `<h2>${t}<span>${a.length}冊</span></h2><div class="grid">${five(k, a).map(b => `<button class="bk${b.fav ? ' fav' : ''}" data-info="${b.id}">${im(b)}${b.fav ? ic('heart', 1) : ''}<span>${esc(b.title)}</span><small>${have.has(b.id) ? f(b) : 'PDFはこの端末にありません'}</small></button>`).join('')}</div>${moreB(k, a.length)}` : '';
-  paint('lists', sec('r', '読書中', rd.slice(1), b => `${Math.round((b.page + 1) / b.pages * 100)}%`)); earList(); paint('lists2', sec('u', '未読', un, b => `${b.pages}ページ`) + (un.length > TOP || dn.length ? `<button class="link more" data-tab="all">本棚で全部見る（${bs.length}冊）</button>` : ''));
+  const sec = (t, a, f) => a.length ? `<h2>${t}<span>${a.length}冊</span></h2><div class="grid row">${a.map(b => `<button class="bk${b.fav ? ' fav' : ''}" data-info="${b.id}">${im(b)}${b.fav ? ic('heart', 1) : ''}<span>${esc(b.title)}</span><small>${have.has(b.id) ? f(b) : 'PDFはこの端末にありません'}</small></button>`).join('')}</div>` : '';
+  paint('lists', sec('読書中', rd.slice(1), b => `${Math.round((b.page + 1) / b.pages * 100)}%`)); earList(); paint('lists2', sec('未読', un, b => `${b.pages}ページ`) + (un.length > 5 || dn.length ? `<button class="link more" data-tab="all">本棚で全部見る（${bs.length}冊）</button>` : ''));
   // 本棚：全部の本を並べる
   const st = b => b.status || 'unread', gs = [...new Set(bs.map(b => b.genre).filter(Boolean))], ts = [...new Set(bs.flatMap(b => b.tags ?? []))], chips = [['', 'すべて'], ['s:reading', '読書中'], ['s:unread', '未読'], ['s:done', '読了'], ['fav', 'お気に入り'], ['bm', 'しおりあり'], ...gs.map(g => ['g:' + g, g]), ...ts.map(t => ['t:' + t, '#' + t])].map(([k, l]) => [k, l, bs.filter(b => inF(b, k)).length]).filter(([k, , n]) => !k || n);
   if (!chips.some(([k]) => k === flt)) flt = '';
@@ -171,7 +170,6 @@ async function heal(bs) {
 $('shelf').addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) return;
   const D = t.dataset; if (D.fol || D.sel || ['up', 'fadd', 'fren', 'fdel', 'psel', 'pin', 'pout', 'pmove'].some(k => k in D)) return shelfAct(D);
-  if (t.dataset.open5) { const k = t.dataset.open5; openS.has(k) ? openS.delete(k) : openS.add(k); renderShelf().then(() => { if (!openS.has(k)) document.querySelector(`[data-open5="${k}"]`)?.closest('#lists,#earL,#lists2')?.querySelector('h2')?.scrollIntoView({ block: 'nearest' }); }); return; }
   if (t.dataset.ear) return void Ear.open(t.dataset.ear);
   if (t.dataset.tab) { sel = into = null; if (t.dataset.tab === 'all') fol = null; cfg.set('tab', t.dataset.tab); scrollTo(0, 0); renderShelf(); } else if (t.dataset.z) { cfg.set('size', t.dataset.z); renderShelf(); } else if ('f' in t.dataset) { flt = t.dataset.f; renderShelf(); } else if (t.dataset.open) openBook(t.dataset.open); else if (t.dataset.info) bookInfo(t.dataset.info); else if ('add' in t.dataset) $('file').click(); else if ('nas' in t.dataset) nasHelp(); else if ('hide' in t.dataset) $('imp').hidden = true;
 });
