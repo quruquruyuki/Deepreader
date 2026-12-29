@@ -116,5 +116,5 @@ export function trailer(C) {
   });
   document.addEventListener('keydown', e => { if (!view) return; if (e.key === 'Escape') { close(); e.stopImmediatePropagation(); } else if (!view.wait && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { to(pos() + (e.key === 'ArrowRight' ? 1 : -1)); e.stopImmediatePropagation(); e.preventDefault(); } }, true);
   addEventListener('resize', () => { if (view && !view.wait) mark(); });
-  return { greet, goal, choose, all, start, stop, drop, card, open, of, on: () => !!view, ready: id => !!of(id)?.pre, isNew: id => !!of(id)?.pre && !of(id).seen };
+  return { close, greet, goal, choose, all, start, stop, drop, card, open, of, on: () => !!view, ready: id => !!of(id)?.pre, isNew: id => !!of(id)?.pre && !of(id).seen };
 }
