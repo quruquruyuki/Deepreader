@@ -14,7 +14,7 @@ const box = lines => { const c = new Map(), vert = lines.reduce((s, l) => s + ((
 // pages = clean() の結果 [{p, t, L}]。句読点ごとの「ひと息」に分ける
 export function units(pages) {
   const ch = []; for (const { p, t, L } of pages) if (t) { const at = L?.length ? place(t, L) : [], bx = L?.length ? box(L) : null; for (let i = 0; i < t.length; i++) ch.push([t[i], p, at[i] ? { i: at[i][1], r: bx(at[i][1], at[i][2]) } : null]); if (/[。．.！？!?」』）)]$/.test(t)) ch.push(['\n', p, null]); }
-  const o = []; let a = 0, sent = 0; const push = (z, k) => { const s = ch.slice(a, z), w = s.reduce((n, c) => n + W(c[0]), 0); if (w || !o.length) o.push({ s: s.map(c => c[0]).join(''), w: Math.max(w, .3), k, sent, c: s }); else if (o.length) { o.at(-1).k = Math.max(o.at(-1).k, k); o.at(-1).c.push(...s); } if (k > 1) sent++; a = z; };
+  const o = []; let a = 0, sent = 0; const push = (z, k) => { const s = ch.slice(a, z), w = s.reduce((n, c) => n + W(c[0]), 0); if (w || !o.length) o.push({ s: s.map(c => c[0]).join(''), w: Math.max(w, .3), k, sent, c: s, a }); else if (o.length) { o.at(-1).k = Math.max(o.at(-1).k, k); o.at(-1).c.push(...s); } if (k > 1) sent++; a = z; };
   for (let i = 0; i < ch.length; i++) { const c = ch[i][0], k = /[。．！？!?\n]/.test(c) ? 2 : /[、，,：:；;…―]/.test(c) ? 1 : 0; if (!k) continue; let z = i + 1, m = k; while (z < ch.length && /[」』）)】〉》！？!?。\n]/.test(ch[z][0])) { if (/[。！？!?\n]/.test(ch[z][0])) m = 2; z++; } push(z, m); i = z - 1; }
   if (a < ch.length) push(ch.length, 2);
   for (const u of o) { // 行ごとの四角
@@ -53,6 +53,23 @@ export function align(us, { gaps, voiced }) {
   const time = v => { let a = 0, b = voiced.length - 1; while (a < b) { const m = (a + b) >> 1; voiced[m] < v ? a = m + 1 : b = m; } return a / 100; }, ks = [[0, 0], ...[...hit].sort((a, b) => a[0] - b[0]).map(([n, j]) => [n, G[j].v, G[j]]), [N, all]], S = new Array(N), Z = new Array(N);
   for (let q = 0; q < ks.length - 1; q++) { const [n0, v0, g0] = ks[q], [n1, v1, g1] = ks[q + 1]; for (let n = n0; n < n1; n++) { const f = w => v0 + (v1 - v0) * (w - cw[n0]) / Math.max(1e-6, cw[n1] - cw[n0]); S[n] = n === n0 ? g0?.e ?? 0 : time(f(cw[n])); Z[n] = n === n1 - 1 ? g1?.s ?? voiced.length / 100 : time(f(cw[n + 1])); } }
   return { S, Z, hit: hit.size, of: N - 1 };
+}
+// 音声は、短く分けて作った声を、0.3秒の「完全な無音」でつないである。そのつなぎ目の時刻を割り出す（声の中の間には、かすかな音が残るので見分けられる）
+// cs = 分けたときの [{i,e,at:[[f,ページ]]}]、marks = [[ページ,秒]]（つなぎ目＋f×長さ で作ってあるので、答え合わせに使える）。返すのは各部分の始まりの秒。分からなければ null
+export function joins(rms, cs, marks, us) {
+  const N = cs.length, T = rms.length / 100, Z = [{ s: -.3, e: 0 }]; if (N < 2) return N ? [0] : null; let a = -1;
+  for (let i = 0; i <= rms.length; i++) { const z = i < rms.length && rms[i] < 4e-5; if (z && a < 0) a = i; if (!z && a >= 0) { if (i - a >= 20 && i / 100 < T - .5) Z.push({ s: a / 100, e: i / 100 }); a = -1; } }
+  Z[1]?.s < .05 && Z.splice(1, 1); if (Z.length < N) return null; Z.push({ s: T - .3, e: T });
+  const w = cs.map(c => us.reduce((n, u) => n + (u.a >= c.i && u.a < c.e ? u.w : 0), 0)), W = w.reduce((n, x) => n + x, 0), sp = T / W, seen = new Set(), P = cs.map(c => c.at.filter(([, p]) => !seen.has(p) && seen.add(p)).map(([f, p]) => [f, marks.find(m => m[0] === p)?.[1]]).filter(x => x[1] != null));
+  const cost = (n, x, y) => { const X0 = Math.min(x.s + .3, x.e), D = y.s - x.e; if (D < .3) return 1e9; let c = ((D - w[n] * sp) / (1 + w[n] * sp * .35)) ** 2; for (const [f, t] of P[n]) { const lo = X0 + f * (D + .02), hi = x.e + f * (D + .3), d = t < lo ? lo - t : t > hi ? t - hi : 0; c += Math.min(60, (d / .25) ** 2); } return c; };
+  let B = new Map([[0, { c: 0, p: null, j: 0 }]]); for (let n = 0; n < N; n++) { const M = new Map(); for (const [j, b] of B) for (let k = j + 1; k < Z.length; k++) { if (n === N - 1 ? k !== Z.length - 1 : k > Z.length - (N - n)) continue; const c = b.c + cost(n, Z[j], Z[k]), o = M.get(k); if (!o || c < o.c) M.set(k, { c, p: b, j: k }); } B = M; }
+  let b = B.get(Z.length - 1); if (!b || b.c > N * 8) return null; const o = []; for (b = b.p; b; b = b.p) o.unshift(Z[b.j].e); return o;
+}
+// つなぎ目ごとに区切って合わせる。区切りの中だけで比べるので、ずれが先へ広がらない
+export function alignBy(us, rms, cs, cut) {
+  const S = new Array(us.length), E = new Array(us.length); let hit = 0;
+  cs.forEach((c, n) => { const ix = us.map((u, i) => i).filter(i => us[i].a >= c.i && us[i].a < c.e || n === 0 && us[i].a < c.i); if (!ix.length) return; const a = Math.round(cut[n] * 100), z = n + 1 < cut.length ? Math.round(cut[n + 1] * 100) : rms.length, r = align(ix.map(i => us[i]), quiet(rms.slice(a, z))); hit += r.hit; ix.forEach((i, k) => { S[i] = r.S[k] + a / 100; E[i] = r.Z[k] + a / 100; }); });
+  for (let i = 0; i < us.length; i++) { S[i] ??= i ? E[i - 1] : 0; E[i] ??= S[i]; } return { S, Z: E, hit, of: us.length - 1, cut };
 }
 // MP3をほどいて、音の大きさにする
 export async function level(buf) {

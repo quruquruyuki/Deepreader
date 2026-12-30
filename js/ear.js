@@ -1,7 +1,7 @@
 // 耳で聞く：読み取った文字を章ごとに音声にして、iPhoneでも聞けるようにする。聞いた所までしおりも進む
 import * as S from './store.js';
 import { ends } from './ocr-core.js';
-import { units, align, quiet, level } from './along.js';
+import { units, align, alignBy, joins, quiet, level } from './along.js';
 import { of as avOf, onBooks } from './ahead.js';
 import { has as ocrHas } from './ocr.js';
 const wait = ms => new Promise(ok => setTimeout(ok, ms)), FN = 'deepbook-voice', CPS = 5.6;   // 1秒に読む文字数の目安
@@ -61,10 +61,10 @@ export function ear(C) {
     job = { title: ch.title, book: b.title, bid: b.id, n: 0, all: cs.length, err: '', ts: [Date.now()] }; show(); const w = new Worker(new URL('./mp3-worker.js', import.meta.url), { type: 'module' }); let lock;
     const put = (m, tr) => new Promise((ok, ng) => { w.onmessage = ({ data }) => data.err ? ng(new Error(data.err)) : ok(data); w.onerror = () => ng(new Error('MP3にできませんでした')); w.postMessage(m, tr ?? []); });
     try {
-      lock = await navigator.wakeLock?.request('screen').catch(() => null); await put({ start: 1 }); const marks = []; let sec = 0, yen = 0; const jobs = new Map(), get = i => { if (i < cs.length && !jobs.has(i)) { const q = part(cs[i].t, o); q.catch(() => {}); jobs.set(i, q); } return jobs.get(i); };
-      for (let i = 0; i < cs.length; i++) { get(i); get(i + 1); const r = await get(i); jobs.delete(i); for (const [f, p] of cs[i].at) marks.push([p, Math.round((sec + f * r.sec) * 10) / 10]); sec += r.sec + .3; yen += r.yen; await put({ wav: r.b.slice(0) }); job.n = i + 1; job.ts.push(Date.now()); live(); show(); }
+      lock = await navigator.wakeLock?.request('screen').catch(() => null); await put({ start: 1 }); const marks = [], cuts = []; let sec = 0, yen = 0; const jobs = new Map(), get = i => { if (i < cs.length && !jobs.has(i)) { const q = part(cs[i].t, o); q.catch(() => {}); jobs.set(i, q); } return jobs.get(i); };
+      for (let i = 0; i < cs.length; i++) { get(i); get(i + 1); const r = await get(i); jobs.delete(i); cuts.push(Math.round(sec * 100) / 100); for (const [f, p] of cs[i].at) marks.push([p, Math.round((sec + f * r.sec) * 10) / 10]); sec += r.sec + .3; yen += r.yen; await put({ wav: r.b.slice(0) }); job.n = i + 1; job.ts.push(Date.now()); live(); show(); }
       const { mp3 } = await put({ end: 1 }), id = S.newId();
-      await S.put('blobs', mp3, 'a:' + id); await S.save('audio', id, { book: b.id, bt: b.title, title: ch.title, from: ch.a, to: ch.z, sec: Math.round(sec), size: mp3.byteLength, marks, voice: o.voice, tier: o.tier, at: Date.now(), pos: 0, up: false });
+      await S.put('blobs', mp3, 'a:' + id); await S.save('audio', id, { book: b.id, bt: b.title, title: ch.title, from: ch.a, to: ch.z, sec: Math.round(sec), size: mp3.byteLength, marks, cuts, voice: o.voice, tier: o.tier, at: Date.now(), pos: 0, up: false });
       made1 = { id, book: b.id, title: ch.title }; await S.del('blobs', IDBKeyRange.bound('w:', 'w:\uffff')); job = null; live(); await upload(id).catch(e => toast('音声はできましたが、iPhoneへ送れていません。ホームから送り直せます', 1)); if (!quiet) toast(`「${ch.title}」の音声ができました${yen >= 1 ? `（約${yen.toFixed(0)}円）` : ''}。「音読」で再生できます`); const us = Q && Q.used[o.tier] / FREE[o.tier]; if (us >= .8) setTimeout(() => toast(`${NAME[o.tier]}の無料枠を、今月${Math.round(us * 100)}%使いました`, 1), 3500); show(); return id;
     } catch (e) { job = { ...job, err: e.message }; show(); throw e; } finally { w.terminate(); lock?.release().catch(() => {}); }
   }
@@ -186,8 +186,8 @@ export function ear(C) {
   async function prep(a) {
     if (al?.id === a.id) return; const me = al = { id: a.id, us: null, n: -1, follow: true };
     try {
-      const ps = []; for (let i = a.from; i <= a.to; i++) { const p = await C.peek(i); if (al !== me) return; if (p) ps.push(p); } const us = units(clean(ps)); if (!us.some(u => u.r.length)) throw new Error('文字の場所が分かりません');
-      let r = await S.get('blobs', 'y:' + a.id); if (!r) { r = await level(await S.get('blobs', 'a:' + a.id)); await S.put('blobs', r, 'y:' + a.id).catch(() => {}); } if (al !== me) return; Object.assign(me, align(us, quiet(r)), { us }); lit();
+      const ps = []; for (let i = a.from; i <= a.to; i++) { const p = await C.peek(i); if (al !== me) return; if (p) ps.push(p); } const cl = clean(ps), us = units(cl); if (!us.some(u => u.r.length)) throw new Error('文字の場所が分かりません');
+      let r = await S.get('blobs', 'y:' + a.id); if (!r) { r = await level(await S.get('blobs', 'a:' + a.id)); await S.put('blobs', r, 'y:' + a.id).catch(() => {}); } if (al !== me) return; const cs = chunks(cl), cut = a.cuts?.length === cs.length ? a.cuts : joins(r, cs, a.marks ?? [], us); if (!cut) console.warn('joins', cs.length); Object.assign(me, cut ? alignBy(us, r, cs, cut) : align(us, quiet(r)), { us }); lit();
     } catch (e) { console.warn('along', e); if (al === me) toast('この音声では、読んでいる所に色をつけられません', 1); }
   }
   const pageNow = a => { if (al?.id !== a.id || !al.us) return pageAt(a); const u = al.us[Math.max(0, al.n)], f = Math.max(0, Math.min(1, (A.currentTime - al.S[Math.max(0, al.n)]) / Math.max(.1, al.Z[Math.max(0, al.n)] - al.S[Math.max(0, al.n)]))) * u.w; let p = u.pp[0]?.[1] ?? a.from; for (const [w, q] of u.pp) if (w <= f) p = q; return p; };
@@ -260,5 +260,5 @@ export function ear(C) {
   function close() { if (here()) A.pause(); al = null; C.rd.setHot([]); }
   // ストレージの画面から消すとき（クラウドの本体は、もう消してある）
   async function drop(id) { if (now === id) stop(); if (S.audio(id)) await S.save('audio', id, { deleted: true }); await S.del('blobs', 'a:' + id); show(); }
-  return { books, open, drop, synced, read, turned, close, enter, btn, show, makeDlg, busy: () => run || job && !job.err, playing: () => !A.paused };
+  return { books, open, drop, synced, read, turned, close, enter, btn, show, makeDlg, busy: () => run || job && !job.err, playing: () => !A.paused, state: () => al };
 }
