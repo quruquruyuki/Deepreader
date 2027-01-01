@@ -2,7 +2,8 @@
 import * as S from './store.js';
 import * as O from './ocr.js';
 import { openPdf, pageText, textBoxes } from './pdf.js';
-import { clean, chunks } from './ear.js';
+import { clean } from './ear.js';
+import { sentences } from './split.js';
 export const FN = 'deepbook-ahead', key = b => 'av-' + b, of = b => { const r = S.items.get(key(b)); return r && !r.data.deleted ? r.data : null; }, onBooks = () => [...S.items.values()].filter(r => r.kind === 'ahead' && r.data.on && !r.data.deleted && S.book(r.data.book)).map(r => r.data);
 const MAX = 5000, MIN = 1200;   // 1回分の文字数。5000字で約15分
 // 1ページの文字。読み取りがまだなら、ocr のときだけここで読む
@@ -21,8 +22,8 @@ export function ahead(C) {
       const v = of(id); if (!v?.on) return 'stop'; if (v.eof || v.next >= n) { if (!v.eof) await S.save('ahead', key(id), { eof: true }); return 'done'; }
       const a = v.next, starts = new Set((v.ch ?? []).map(x => x[0])), ps = []; let i = a, len = 0;
       while (i < n && len < MAX && !(i > a && starts.has(i) && len >= MIN)) { if (!go()) return 'stop'; const p = await page(id, P, i, ocr, note); if (!p) return 'wait'; ps.push(p); len += p.text.replace(/\s/g, '').length; i++; }
-      const cs = chunks(clean(ps)), b = S.book(id); if (!b || !of(id)?.on || !go()) return 'stop';
-      if (cs.length) await api({ action: 'queue', book: id, bt: b.title, voice: v.voice, tier: v.tier, jobs: [{ id: S.newId(), title: name(v.ch, a, i - 1), from: a, to: i - 1, chunks: cs.map(c => ({ t: c.t, at: c.at })) }] }, FN);
+      const cs = sentences(clean(ps)), b = S.book(id); if (!b || !of(id)?.on || !go()) return 'stop';
+      if (cs.length) await api({ action: 'queue', book: id, bt: b.title, voice: v.voice, tier: v.tier, jobs: [{ id: S.newId(), title: name(v.ch, a, i - 1), from: a, to: i - 1, chunks: cs.map(c => ({ t: c.t, k: c.k, at: c.at })) }] }, FN);
       if (of(id)?.next === a) await S.save('ahead', key(id), { next: i, ...(i >= n ? { eof: true } : {}) });
     }
   }
