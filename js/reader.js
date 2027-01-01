@@ -194,7 +194,7 @@ export class Reader {
     const svg = d.querySelector('svg'); if (!svg || !d._l) return; svg.querySelector('.ask')?.remove(); const q = (this.asked ?? []).filter(k => k.p === d._l.i);
     if (q.length) { const g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'ask'); for (const k of q) g.append(rect(k, d._l.s)); svg.prepend(g); }
     svg.querySelector('.hot')?.remove(); const a = (this.hot ?? []).filter(k => k.p === d._l.i); if (!a.length) return;
-    const g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'hot'); for (const k of a) { const r = rect(k, d._l.s); r.setAttribute('class', k.on ? 'on' : ''); g.append(r); } svg.prepend(g);
+    const g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'hot'); for (const k of a) { const r = rect(k, d._l.s); r.setAttribute('class', k.on ? 'on' : k.all ? 'all' : ''); g.append(r); } svg.prepend(g);
   }
   repaint() { this.stage.querySelectorAll('.leaf[data-page]').forEach(d => this.paint(d)); }
   paint(d) {
@@ -271,6 +271,7 @@ export class Reader {
       if (moved < 10 && e.timeStamp - start.t < 600) tapped({ clientX: start.e.clientX, clientY: start.e.clientY, t1: e.timeStamp, pen: e.pointerType === 'pen' }, p);
     };
     const tapped = (e, p) => {
+      if (this.cb.onSpot?.(at(e))) return;
       const h = at(e);
       if (h) for (const m of this.marks(h.d._l.i)) if (m.strokes.some(k => h.x > k.x - .008 && h.x < k.x + k.w + .008 && h.y > k.y - .006 && h.y < k.y + k.h + .006)) return this.cb.onMark(m.id);
       const f = p.x / st.clientWidth, edge = (!this.drawing || e.pen) && (f < .3 || f > .7);

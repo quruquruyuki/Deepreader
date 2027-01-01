@@ -65,6 +65,14 @@ export function joins(rms, cs, marks, us) {
   let B = new Map([[0, { c: 0, p: null, j: 0 }]]); for (let n = 0; n < N; n++) { const M = new Map(); for (const [j, b] of B) for (let k = j + 1; k < Z.length; k++) { if (n === N - 1 ? k !== Z.length - 1 : k > Z.length - (N - n)) continue; const c = b.c + cost(n, Z[j], Z[k]), o = M.get(k); if (!o || c < o.c) M.set(k, { c, p: b, j: k }); } B = M; }
   let b = B.get(Z.length - 1); if (!b || b.c > N * 8) return null; const o = []; for (b = b.p; b; b = b.p) o.unshift(Z[b.j].e); return o;
 }
+// つなぎ目が分からないとき：ページの始まりの時刻（marks）に合わせて文字の重さを直してから、全体を合わせる。速さのばらつきで先へずれていくのを防ぐ
+export function alignMarks(us, q, marks) {
+  const V = t => q.voiced[Math.max(0, Math.min(q.voiced.length - 1, Math.round(t * 100)))], P = []; let c = 0;
+  for (const u of us) { for (const [w, p] of u.pp) { const m = marks.find(x => x[0] === p); if (m && !P.some(x => x.p === p)) P.push({ p, w: c + w, v: V(m[1]) }); } c += u.w; }
+  const A = [{ w: 0, v: 0 }]; for (const x of P) { const y = A.at(-1); if (x.w - y.w > 15 && x.v - y.v > 3) A.push(x); } if (A.length > 1 && c - A.at(-1).w < 15) A.pop(); A.push({ w: c, v: q.voiced.at(-1) });
+  const f = w => { let i = 1; while (i < A.length - 1 && A[i].w < w) i++; const a = A[i - 1], b = A[i]; return a.v + (b.v - a.v) * (w - a.w) / Math.max(.01, b.w - a.w); }; c = 0;
+  return align(us.map(u => { const a = f(c); c += u.w; return { ...u, w: Math.max(.05, f(c) - a) }; }), q);
+}
 // つなぎ目ごとに区切って合わせる。区切りの中だけで比べるので、ずれが先へ広がらない
 export function alignBy(us, rms, cs, cut) {
   const S = new Array(us.length), E = new Array(us.length); let hit = 0;

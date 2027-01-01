@@ -67,7 +67,7 @@ label > input, label > textarea, label > select { margin-top:4px; color:var(--fg
 .cont > div { display:flex; } .cont.x > div { height:100%; width:max-content; } .cont.y > div { flex-direction:column; } .cont .unit { position:relative; inset:auto; flex:none; will-change:auto; }
 .mk rect { fill:var(--mark); fill-opacity:.55; } .leaf svg { mix-blend-mode:multiply; }
 .mk.wait rect, .mk.live rect { fill-opacity:.32; }
-.hot rect { fill:#1fa67a; fill-opacity:.12; } .hot rect.on { fill:#12a071; fill-opacity:.4; } .inv .hot rect { fill:#4fd6a8; fill-opacity:.16; } .inv .hot rect.on { fill:#3fd0a0; fill-opacity:.42; }
+.hot rect { fill:#1fa67a; fill-opacity:.12; } .hot rect.on { fill:#12a071; fill-opacity:.4; } .hot rect.all { fill-opacity:.24; } .inv .hot rect { fill:#4fd6a8; fill-opacity:.16; } .inv .hot rect.all { fill-opacity:.28; } .inv .hot rect.on { fill:#3fd0a0; fill-opacity:.42; }
 .inv .leaf { background:#000; } .inv .leaf svg { mix-blend-mode:normal; } .inv .mk rect { fill-opacity:.35; }
 #reader[data-bg="black"] { background:#000; } #reader[data-bg="gray"] { background:#8a8a8a; }
 #reader[data-bg="sepia"] { background:#f4ead6; } #reader[data-bg="sepia"] .leaf { background:none; } #reader[data-bg="sepia"] .leaf canvas { mix-blend-mode:multiply; }

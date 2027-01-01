@@ -263,7 +263,7 @@ const rd = new Reader($('stage'), {
     $('rRange').value = a; pos(a, z); M.bmBtn(); M.bar(); M.dyn(); Ear.turned(a, z);
     if (rdy && blockSec >= blockMin() * 60 && z > from && !Ear.playing()) breakCard();
   },
-  onTap: () => barId ? barOff() : ui(), onEnd: () => finishCard(), onStroke: addStroke, lines: i => linesOf(i), onMark: id => markBar(id, '', true),
+  onSpot: q => Ear.spot(q), onTap: () => barId ? barOff() : ui(), onEnd: () => finishCard(), onStroke: addStroke, lines: i => linesOf(i), onMark: id => markBar(id, '', true),
   onHold: (h, e) => M.hold(h, e), onDouble: p => M.onDouble(p), onUp: () => M.onUp(), onThree: d => M.goBook(d), onDraw: () => M.dyn(),
 });
 rd.marks = i => cur ? S.marks(cur.id).filter(m => m.page === i) : [];
