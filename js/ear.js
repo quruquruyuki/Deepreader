@@ -4,6 +4,7 @@ import { ends } from './ocr-core.js';
 import { units, alignMarks, alignBy, joins, quiet, level } from './along.js';
 import { of as avOf, onBooks } from './ahead.js';
 import { has as ocrHas } from './ocr.js';
+import { sentences, joinWav, GAP } from './split.js';
 const wait = ms => new Promise(ok => setTimeout(ok, ms)), FN = 'deepbook-voice', CPS = 5.6;   // 1秒に読む文字数の目安
 const NUM = /^[\s\-–—―・.,．、|()（）]*(?:[0-9０-９]{1,4}|[ivxlcIVXLC]{1,6}|[〇一二三四五六七八九十百]{1,5})[\s\-–—―・.,．、|()（）]*$/;
 // ページの文字から、読み上げないもの（ページ番号・柱・ふりがな）を外す
@@ -107,6 +108,19 @@ export function ear(C) {
     if (run || job && !job.err) h += `${run && made1?.book === run.book ? `<div class="acts"><button data-pl="${made1.id}">できた所を聞く</button></div>` : ''}<p class="sub">閉じても、そのまま作り続けます。本は読んでいて大丈夫です。</p>`;
     if (e._h !== h) { e._h = h; e.innerHTML = h; }
   }
+  // 今の作り方（まとめて）と、一文ずつの作り方を、同じ文で聞き比べる。一文ずつの方は、読んでいる文に色をつける
+  async function compare(b, ps, o) {
+    const cl = clean(ps), a1 = chunks(cl), a2 = sentences(cl), n = size(a1) + size(a2), W = s => { if ($('abS')) $('abS').textContent = s; };
+    if (!a2.length) return toast('このページには、読み上げる文字がありませんでした', 1); if (n > left(o.tier)) return toast(`無料枠の残りが足りません（${man(n)}使います）`, 1); A.pause();
+    dlg('作り方を聞き比べる', `<p>開いているページから2ページ分を、2通りで声にします。</p><p class="sub" id="abS">声を作っています…</p><div id="abB"></div>`); let k = 0; const all = a1.length + a2.length, alive = () => $('abB');
+    const many = async (cs, out = []) => { let i = 0; const go = async () => { while (i < cs.length && alive()) { const j = i++; out[j] = (await part(cs[j].t, o)).b; W(`声を作っています（${++k} / ${all}）`); } }; await Promise.all([go(), go(), go()]); return out; };
+    try {
+      const w1 = await many(a1), w2 = await many(a2); if (!alive()) return; const x = joinWav(w1, a1.map(() => .3), false), y = joinWav(w2, a2.map(c => c.k === 'p' ? GAP.p : c.k === 'c' ? .25 : GAP.s)), src = z => URL.createObjectURL(new Blob([z.wav], { type: 'audio/wav' }));
+      W(`どちらが聞きやすいか、比べてください（${man(n)}使いました）`); $('abB').innerHTML = `<h3>A　今の作り方</h3><audio controls id="abX" src="${src(x)}"></audio><h3>B　一文ずつ</h3><audio controls id="abY" src="${src(y)}"></audio><div class="abT">${a2.map(c => `<span>${esc(c.t)}</span>${c.k === 'p' ? '<br>' : ''}`).join('')}</div>`;
+      const X = $('abX'), Y = $('abY'), T = [...$('abB').querySelectorAll('.abT span')]; X.onplay = () => Y.pause(); Y.onplay = () => X.pause(); let on = -1;
+      const t = setInterval(() => { if (!T[0].isConnected) return clearInterval(t); if (Y.paused && !Y.currentTime) return; const i = Y.ended ? -1 : y.cuts.findLastIndex(c => c <= Y.currentTime + .05); if (i === on) return; T[on]?.classList.remove('on'); on = i; T[i]?.classList.add('on'); T[i]?.scrollIntoView({ block: 'nearest' }); }, 80);
+    } catch (e) { if ($('abS')) { $('abS').className = 'err'; $('abS').textContent = e.message; } }
+  }
   async function makeDlg() {
     const b = C.book(), P = C.pdf(); if (run || job && !job.err) return liveDlg(b.id);
     const rd = C.rd, toc = (await C.toc()).filter(x => x.p != null).sort((x, y) => x.p - y.p), lv = toc.length ? Math.min(...toc.map(x => x.d)) : 0, mk = (l, a, z) => ({ title: l, a, z: Math.min(b.pages - 1, z) }), end = (i, f) => { const n = toc.slice(i + 1).find(x => x.p > toc[i].p && f(x)); return (n ? n.p : b.pages) - 1; };
@@ -116,7 +130,7 @@ export function ear(C) {
       const mine = list().filter(x => x.book === b.id).sort((x, y) => x.from - y.from);
       dlg('耳で聞く', `<label class="sw"><span>続きを自動で用意する<small>この本の続きを、いつも約2時間分、先に音声にしておく。アプリを閉じていても進む</small></span><input type="checkbox" id="eAv" ${avOf(b.id)?.on ? 'checked' : ''}></label><p class="sub" id="eAs">${avS}</p>${mine.length ? `<h3>できた音声</h3>${mine.map(x => `<div class="er"><button class="ep" data-pl="${x.id}" aria-label="${esc(x.title)}を再生">${ic(now === x.id && !A.paused ? 'pause' : 'play')}</button><div><b>${esc(x.title)}</b><small>${x.done ? `聞き終えた・${mins(x.sec)}` : x.pos ? `あと${mins(x.sec - x.pos)}` : mins(x.sec)}${x.tier === 'light' ? '・軽い声' : ''}</small></div></div>`).join('')}<h3>新しく作る</h3>` : ''}<label>音声にする所<select id="eC">${chs.map((x, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${'　'.repeat(x.d)}${esc(x.title)}（${x.a + 1}〜${x.z + 1}）</option>`).join('')}</select></label>
         <h3>声</h3><div class="seg">${[['Kore', '女性'], ['Charon', '男性']].map(([v, l]) => `<button data-v="${v}" class="${o.voice === v ? 'on' : ''}">${l}</button>`).join('')}</div><div class="seg" style="margin-top:8px">${[['natural', '自然な声'], ['light', '軽い声']].map(([v, l]) => `<button data-t2="${v}" class="${o.tier === v ? 'on' : ''}">${l}</button>`).join('')}</div>
-        <div class="acts"><button data-k="try">出だしだけ試しに聞く</button></div><div id="eT"></div>
+        <div class="acts"><button data-k="try">出だしだけ試しに聞く</button><button data-k="ab">作り方を聞き比べる</button></div><div id="eT"></div>
         <p>${N}ページ・聞くと約${Math.max(1, Math.round(m))}分・約${man(Math.round(len))}</p><p id="eQ" class="sub"></p>${made ? '<p class="sub">この所の音声は、もう作ってあります。</p>' : ''}<p class="sub">文字をGoogleに送って声にします。作っている間は、この本を開いたままにしてください。読んでいて大丈夫です。長い所は、初めの約5分から順にできます。</p><p class="err" id="eE"></p><div class="acts"><button class="primary" data-k="go">この所を音声にする</button></div>`); quota(len, o);
       $('eC').onchange = e => { sel = +e.target.value; draw(); };
       $('eAv').onchange = async e => {
@@ -135,6 +149,7 @@ export function ear(C) {
           if (!Q) await ask(); if (!Q.ready) throw new Error('まだ使えません：' + Q.why);
           const read = async (a, z) => { const o = []; for (let i = a; i <= z; i++) { if (C.pdf() !== P) throw new Error('本が閉じられたので、やめました'); say2(`文字を読んでいます（${i - a + 1} / ${z - a + 1}）`); o.push(await C.need(i, s => say2(`${i - a + 1} / ${z - a + 1}ページ目：${s}`))); } return o; };
           if (k === 'try') { let ps = [], cs = []; for (let i = c.a; i <= Math.min(c.z, c.a + 4) && !cs.length; i++) { ps.push(...await read(i, i)); cs = chunks(clean(ps), 180); } if (!cs.length) throw new Error('出だしに読み上げる文字がありませんでした'); say2('声を作っています…'); const r = await part(cs[0].t, o); if (!$('eT')) return; A.pause(); $('eT').innerHTML = `<audio controls src="${URL.createObjectURL(new Blob([r.b], { type: 'audio/wav' }))}"></audio>`; $('eT').firstChild.play().catch(() => {}); say2(''); t.disabled = false; }
+          if (k === 'ab') { const ps = await read(rd.cur, Math.min(b.pages - 1, rd.cur + 1)); if (!$('eE')) return; shut(); return compare(b, ps, o); }
           if (k === 'go') {
             let un = 0; for (let i = c.a; i <= c.z; i++) if (!(await C.peek(i))?.text) un++;
             if (un > 8) { await C.need(c.a, say2); if (!$('eE')) return; let O = o; shut(); if (est > left(o.tier)) { const v = await overDlg(Math.round(est), o); if (!v) return; O = v === 'light' ? { ...o, tier: 'light' } : { ...o, over: true }; } toast('初めの約5分から順に作ります。できた所から聞けます'); inParts(b, c, O, P); return; }
