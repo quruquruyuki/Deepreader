@@ -38,17 +38,19 @@ export function quiet(rms) {
 // ひと息ごとの始まりと終わりの時刻
 export function align(us, { gaps, voiced }) {
   const N = us.length, at = t => voiced[Math.min(voiced.length - 1, Math.max(0, Math.round(t * 100)))], all = at(1e9), cw = [0]; for (const u of us) cw.push(cw.at(-1) + u.w); const R = all / cw[N], G = gaps.map(g => ({ s: g[0], e: g[1], v: at(g[0]), d: g[1] - g[0] })).filter(g => g.v > .15 && g.v < all - .1);
+  // 句読点の間はふつう0.25秒より長い。短い途切れを句読点とみなす・はっきりした間を飛ばす、のどちらにも重みをつけて取り違えを防ぐ
+  const K = [6, 8, .18], miss = [0]; for (const g of G) miss.push(miss.at(-1) + Math.min(3, Math.max(0, g.d - K[2]) * K[0] * 2)); const lost = (q, j) => miss[j] - miss[q + 1];
   // 声だけの時間で比べる（間の長さに左右されない）。us[i] の終わりが、どの無音に当たるか
   const best = [new Map([[-1, { c: 0, i: -1, j: null }]])], V = j => j < 0 ? 0 : G[j].v;
   for (let n = 1; n < N; n++) {
     const m = new Map(), E = cw[n] * R, span = 8 + E * .06; let lo = G.findIndex(g => g.v > E - span); if (lo < 0) lo = G.length;
-    for (let j = lo; j < G.length && G[j].v < E + span; j++) { let b = null; const g = G[j], k = us[n - 1].k, own = k > 1 ? Math.max(0, .32 - g.d) * 5 : Math.max(0, g.d - .5) * 1.5;
-      let skip = 0; for (let b0 = n - 1; b0 >= 0 && b0 >= n - 6; b0--) { if (b0 < n - 1) skip += us[b0].k > 1 ? 3.2 : .7; const M = best[b0]; if (M) for (const [q, x] of M) { if (q >= j) continue; const ex = (cw[n] - cw[b0]) * R, df = G[j].v - V(q) - ex; if (Math.abs(df) > 2.5 + ex * .6) continue; const c = x.c + df * df / (.03 + .05 * ex) + own + skip; if (!b || c < b.c) b = { c, i: b0, j: q }; } }
+    for (let j = lo; j < G.length && G[j].v < E + span; j++) { let b = null; const g = G[j], k = us[n - 1].k, own = k > 1 ? Math.max(0, .32 - g.d) * 5 : Math.max(0, .24 - g.d) * K[1];
+      let skip = 0; for (let b0 = n - 1; b0 >= 0 && b0 >= n - 6; b0--) { if (b0 < n - 1) skip += us[b0].k > 1 ? 3.2 : .7; const M = best[b0]; if (M) for (const [q, x] of M) { if (q >= j) continue; const ex = (cw[n] - cw[b0]) * R, df = G[j].v - V(q) - ex; if (Math.abs(df) > 2.5 + ex * .6) continue; const c = x.c + df * df / (.03 + .05 * ex) + own + skip + lost(q, j); if (!b || c < b.c) b = { c, i: b0, j: q }; } }
       if (b) m.set(j, b); }
     best.push(m);
   }
   // 最後まで一番うまくつながる道をたどる
-  let end = null; for (let b0 = N - 1, skip = 0; b0 >= 0 && b0 >= N - 8; b0--) { for (const [q, x] of best[b0] ?? []) { const ex = (cw[N] - cw[b0]) * R, df = all - V(q) - ex, c = x.c + df * df / (.03 + .05 * ex) + skip; if (!end || c < end.c) end = { c, i: b0, j: q }; } skip += 2; }
+  let end = null; for (let b0 = N - 1, skip = 0; b0 >= 0 && b0 >= N - 8; b0--) { for (const [q, x] of best[b0] ?? []) { const ex = (cw[N] - cw[b0]) * R, df = all - V(q) - ex, c = x.c + df * df / (.03 + .05 * ex) + skip + lost(q, G.length); if (!end || c < end.c) end = { c, i: b0, j: q }; } skip += 2; }
   const hit = new Map(); for (let p = end; p && p.i > 0;) { hit.set(p.i, p.j); p = best[p.i].get(p.j); }
   const time = v => { let a = 0, b = voiced.length - 1; while (a < b) { const m = (a + b) >> 1; voiced[m] < v ? a = m + 1 : b = m; } return a / 100; }, ks = [[0, 0], ...[...hit].sort((a, b) => a[0] - b[0]).map(([n, j]) => [n, G[j].v, G[j]]), [N, all]], S = new Array(N), Z = new Array(N);
   for (let q = 0; q < ks.length - 1; q++) { const [n0, v0, g0] = ks[q], [n1, v1, g1] = ks[q + 1]; for (let n = n0; n < n1; n++) { const f = w => v0 + (v1 - v0) * (w - cw[n0]) / Math.max(1e-6, cw[n1] - cw[n0]); S[n] = n === n0 ? g0?.e ?? 0 : time(f(cw[n])); Z[n] = n === n1 - 1 ? g1?.s ?? voiced.length / 100 : time(f(cw[n + 1])); } }

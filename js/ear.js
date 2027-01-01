@@ -195,7 +195,7 @@ export function ear(C) {
   async function probe(a, me, x) {
     const clk = []; for (let i = 0; i < 40 && clk.length < 12; i++) { await new Promise(o => setTimeout(o, 1000)); if (al !== me) return; if (!A.paused) clk.push([Math.round(performance.now()), Math.round(A.currentTime * 1000)]); } if (clk.length < 12) return;
     let z = 0, zn = 0; for (const v of x.r) { if (v < 4e-5) { if (++z === 20) zn++; } else z = 0; }
-    await S.save('audio', a.id, { dbg: { v: 57, how: x.how, n: x.n, cut: x.cut, hit: me.hit, of: me.of, len: x.r.length, zn, dur: A.duration, rate: A.playbackRate, clk, cs: x.cs.map(c => [c.i, c.e, c.at]), u: me.us.map((u, i) => [u.a, Math.round(u.w * 100), u.k, Math.round(me.S[i] * 100)]), rms: [...x.r.slice(0, 3000)].map(v => Math.round(v * 1e5)) } });
+    await S.save('audio', a.id, { dbg: { v: 58, how: x.how, n: x.n, cut: x.cut, hit: me.hit, of: me.of, len: x.r.length, zn, dur: A.duration, rate: A.playbackRate, clk, cs: x.cs.map(c => [c.i, c.e, c.at]), u: me.us.map((u, i) => [u.a, Math.round(u.w * 100), u.k, Math.round(me.S[i] * 100)]), rms: [...x.r.slice(0, 3000)].map(v => Math.round(v * 1e5)) } });
   }
   // 聞こえている所を本文で押してもらい、色の時刻をそこに合わせる。adj = [[秒, ずれ]]。いちばん近い印のずれを使う
   let aim = 0; const tm = () => { const t = A.currentTime, L = al && S.audio(al.id)?.adj; if (!L?.length) return t; return t - L.reduce((b, x) => Math.abs(x[0] - t) < Math.abs(b[0] - t) ? x : b)[1]; };
